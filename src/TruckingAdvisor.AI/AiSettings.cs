@@ -65,6 +65,12 @@ public sealed class AiSettings
     public VoiceEngine VoiceEngine { get; set; } = VoiceEngine.FreeNeural;
     /// <summary>Old setting (before voice engines); kept so old settings files load. Not used.</summary>
     public bool UseOpenAiVoices { get; set; }
+    /// <summary>ElevenLabs voice ID (from your ElevenLabs Voice Library). The key itself is stored encrypted, not here.</summary>
+    public string ElevenLabsVoiceId { get; set; } = "JBFqnCBsd6RMkjVDRZzb";
+    /// <summary>ElevenLabs model. Flash is the fastest and cheapest for radio lines.</summary>
+    public string ElevenLabsModelId { get; set; } = "eleven_flash_v2_5";
+    /// <summary>Price per million characters used for the daily spend limit. 0 = the built-in cautious estimate.</summary>
+    public decimal ElevenLabsPricePerMillionChars { get; set; }
     /// <summary>Speech recognition: 0 Auto, 1 Whisper on this PC, 2 OpenAI, 3 Windows basic (see SpeechRecognition).</summary>
     public int SpeechRecognitionMode { get; set; }
     /// <summary>Whisper model: accurate (small.en) or fast (base.en).</summary>

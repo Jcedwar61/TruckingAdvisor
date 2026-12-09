@@ -168,6 +168,14 @@ public sealed class AiUsageTracker
         });
     }
 
+    /// <summary>Text to speech priced per million characters by a service that isn't OpenAI (for example ElevenLabs).</summary>
+    public void RecordSpeech(int characters, decimal perMillionChars, Reservation? reservation = null) =>
+        Record(reservation, t =>
+        {
+            t.TtsCharacters += characters;
+            t.EstimatedCostUsd += characters * perMillionChars / 1_000_000m;
+        });
+
     /// <summary>Token counts from a realtime <c>response.done</c> usage block.</summary>
     public readonly record struct RealtimeTokens(int TextIn, int AudioIn, int CachedTextIn, int CachedAudioIn, int TextOut, int AudioOut)
     {

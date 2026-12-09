@@ -111,5 +111,7 @@ public enum VoiceEngine
     /// <summary>On-device voice model (offline, free, private); free neural voices if it isn't downloaded.</summary>
     Local = 3,
     /// <summary>On-device Kokoro voices: the most natural offline option, slower to render.</summary>
-    LocalKokoro = 4
+    LocalKokoro = 4,
+    /// <summary>ElevenLabs voice with your key (costs money); free voices if they fail.</summary>
+    ElevenLabs = 5
 }

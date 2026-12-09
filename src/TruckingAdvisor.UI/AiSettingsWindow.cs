@@ -23,6 +23,9 @@ public sealed class AiSettingsWindow : Window
     private readonly TextBlock _dsKeyStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _writerInUse = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11 };
     private readonly TextBox _dsPriceIn = new(), _dsPriceOut = new();
+    private readonly PasswordBox _elKey = new();
+    private readonly TextBlock _elKeyStatus = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBox _elVoice = new(), _elModel = new(), _elPrice = new();
     private readonly VirtualCompanyProfile _company;
 
     private readonly CheckBox _enabled = new() { Content = "Enable AI (CB truckers, dispatcher, voice)" };
@@ -106,7 +109,8 @@ public sealed class AiSettingsWindow : Window
             "Windows voices (offline, more robotic)",
             "OpenAI voices (uses your API key; costs money)",
             "On-device voice (natural, offline, one-time ~145 MB download)",
-            "On-device voice, best quality (offline, ~150 MB download; slower to start speaking)"
+            "On-device voice, best quality (offline, ~150 MB download; slower to start speaking)",
+            "ElevenLabs voices (uses your ElevenLabs key; costs money)"
         };
         form.Children.Add(Row("Truckers & co-driver speak with", _voiceEngine));
         var testRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(150, 4, 0, 0) };
@@ -231,6 +235,32 @@ public sealed class AiSettingsWindow : Window
         form.Children.Add(Indent(_writerInUse));
         _writer.SelectionChanged += (_, _) => ShowWriter();
 
+        form.Children.Add(Header("ElevenLabs voices (optional, paid)"));
+        form.Children.Add(Indent(new TextBlock
+        {
+            Text = "Use ElevenLabs for the truckers' voices with your own key (set Voices above to ElevenLabs). Paste the voice ID from your ElevenLabs Voice Library. Free voices speak whenever ElevenLabs can't. Get a key at elevenlabs.io.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, FontSize = 11
+        }));
+        form.Children.Add(Row("ElevenLabs API key", _elKey));
+        var elButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(150, 4, 0, 0) };
+        elButtons.Children.Add(Button("Save key (encrypted)", (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(_elKey.Password)) { _elKeyStatus.Text = "Paste a key first."; return; }
+            ApiKeyStore.SaveNamed(ApiKeyStore.ElevenLabsKeyName, _elKey.Password);
+            _elKey.Clear();
+            _elKeyStatus.Text = "Key saved (encrypted for your Windows account).";
+        }));
+        elButtons.Children.Add(Button("Delete saved key", (_, _) =>
+        {
+            ApiKeyStore.DeleteNamed(ApiKeyStore.ElevenLabsKeyName);
+            _elKeyStatus.Text = "Saved key deleted.";
+        }));
+        form.Children.Add(elButtons);
+        form.Children.Add(Indent(_elKeyStatus));
+        form.Children.Add(Row("Voice ID", _elVoice));
+        form.Children.Add(Row("Model", _elModel));
+        form.Children.Add(Row("ElevenLabs $ / 1M characters", _elPrice));
+
         form.Children.Add(Header("Spending (estimates; your OpenAI dashboard is the source of truth)"));
         form.Children.Add(Row("Daily request limit", _requestLimit));
         form.Children.Add(Row("Daily spend limit (USD)", _spendLimit));
@@ -311,6 +341,10 @@ public sealed class AiSettingsWindow : Window
         _rating.SelectedIndex = (int)_s.Rating;
         _writer.SelectedIndex = (int)_s.ConversationWriter;
         _dsKeyStatus.Text = ApiKeyStore.Exists(AiLlmProvider.DeepSeek) ? "A key is saved (encrypted for your Windows account)." : "No key saved (optional).";
+        _elKeyStatus.Text = ApiKeyStore.ExistsNamed(ApiKeyStore.ElevenLabsKeyName) ? "A key is saved (encrypted for your Windows account)." : "No key saved (optional).";
+        _elVoice.Text = _s.ElevenLabsVoiceId;
+        _elModel.Text = _s.ElevenLabsModelId;
+        _elPrice.Text = _s.ElevenLabsPricePerMillionChars.ToString(inv);
         _dsPriceIn.Text = _s.DeepSeekInputPricePerMillionTokens.ToString(inv);
         _dsPriceOut.Text = _s.DeepSeekOutputPricePerMillionTokens.ToString(inv);
         ShowWriter();
@@ -395,6 +429,9 @@ public sealed class AiSettingsWindow : Window
         _s.ChatOutputPricePerMillionTokens = Dec(_priceOut.Text, _s.ChatOutputPricePerMillionTokens);
         _s.SpeechToTextPricePerMinute = Dec(_priceStt.Text, _s.SpeechToTextPricePerMinute);
         _s.TextToSpeechPricePerMillionChars = Dec(_priceTts.Text, _s.TextToSpeechPricePerMillionChars);
+        _s.ElevenLabsVoiceId = _elVoice.Text.Trim();
+        _s.ElevenLabsModelId = _elModel.Text.Trim();
+        _s.ElevenLabsPricePerMillionChars = Dec(_elPrice.Text, _s.ElevenLabsPricePerMillionChars);
         _s.Save();
         DialogResult = true;
     }

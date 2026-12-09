@@ -22,8 +22,37 @@ public static class ApiKeyStore
     public static string DefaultDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TruckingAdvisor");
 
-    private static string KeyPath(AiLlmProvider provider, string? dir) =>
-        Path.GetFullPath(Path.Combine(dir ?? DefaultDirectory, $"{provider.ToString().ToLowerInvariant()}_key.dpapi"));
+    /// <summary>Key file name for services that aren't chat providers (for example ElevenLabs voices).</summary>
+    public const string ElevenLabsKeyName = "elevenlabs";
+
+    private static string KeyPath(AiLlmProvider provider, string? dir) => KeyPath(provider.ToString(), dir);
+
+    private static string KeyPath(string name, string? dir) =>
+        Path.GetFullPath(Path.Combine(dir ?? DefaultDirectory, $"{name.ToLowerInvariant()}_key.dpapi"));
+
+    /// <summary>Saves a key for a named service (see <see cref="ElevenLabsKeyName"/>), encrypted like the others.</summary>
+    public static void SaveNamed(string name, string plainKey, string? dir = null)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("API keys can only be stored with Windows DPAPI.");
+        var path = KeyPath(name, dir);
+        byte[] encrypted = ProtectedData.Protect(Encoding.UTF8.GetBytes(plainKey.Trim()), Entropy, DataProtectionScope.CurrentUser);
+        Invalidate(path);
+        AtomicFile.Write(path, encrypted);
+        Invalidate(path);
+    }
+
+    public static string? LoadNamed(string name, string? dir = null) => LoadPath(KeyPath(name, dir));
+
+    public static bool ExistsNamed(string name, string? dir = null) => File.Exists(KeyPath(name, dir));
+
+    public static void DeleteNamed(string name, string? dir = null)
+    {
+        var path = KeyPath(name, dir);
+        Invalidate(path);
+        if (File.Exists(path)) File.Delete(path);
+        Invalidate(path);
+    }
 
     public static void Save(string plainKey, AiLlmProvider provider = AiLlmProvider.OpenAI, string? dir = null)
     {
@@ -37,10 +66,11 @@ public static class ApiKeyStore
         Invalidate(path);
     }
 
-    public static string? Load(AiLlmProvider provider = AiLlmProvider.OpenAI, string? dir = null)
+    public static string? Load(AiLlmProvider provider = AiLlmProvider.OpenAI, string? dir = null) => LoadPath(KeyPath(provider, dir));
+
+    private static string? LoadPath(string path)
     {
         if (!OperatingSystem.IsWindows()) return null;
-        var path = KeyPath(provider, dir);
         try
         {
             var info = new FileInfo(path);
