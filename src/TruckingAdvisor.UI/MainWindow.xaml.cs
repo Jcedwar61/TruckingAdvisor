@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     private readonly AtsMemoryMappedTelemetryProvider _telemetry;
     private readonly AiSettings _aiSettings;
     private readonly OpenAiClientService _openAi;
+    private readonly ElevenLabsClient _elevenLabs;
     private readonly DeepSeekClient _deepSeek;
     private readonly LlmRouter _llm;   // picks OpenAI or DeepSeek per job (quick replies vs conversations)
     private readonly TruckingAdvisorDatabase _db;
@@ -82,6 +83,7 @@ public partial class MainWindow : Window
 
         _aiSettings = AiSettings.Load();
         _openAi = new OpenAiClientService(_aiSettings, new AiUsageTracker(AiUsageTracker.DefaultPath));
+        _elevenLabs = new ElevenLabsClient(_aiSettings, _openAi.Usage);
         _deepSeek = new DeepSeekClient(_aiSettings, _openAi.Usage);
         _llm = new LlmRouter(_openAi, _deepSeek, _aiSettings);
         _db = new TruckingAdvisorDatabase();
@@ -120,7 +122,7 @@ public partial class MainWindow : Window
         });
         _audio.AudioStarted += (_, item) => { if (item.Channel == "advisor") _lastAdvisory = item.Text; };
         _cbRadio = new CBRadioService(roster, _company, _audio, () => _viewModel?.EnrichedSnapshot ?? _telemetry.LatestSnapshot, _aiSettings,
-            llm: _llm, stt: _speech, tts: _openAi)
+            llm: _llm, stt: _speech, tts: new TextToSpeechRouter(_openAi, _elevenLabs))
         {
             RealtimeTransportFactory = () => new WebSocketRealtimeTransport(),
             RealtimeApiKey = () => ApiKeyStore.Load(_aiSettings.Provider),
@@ -809,7 +811,12 @@ public partial class MainWindow : Window
             {
                 try
                 {
-                    var wav = engine == VoiceEngine.OpenAI ? await _openAi.SynthesizeAsync(item.Text, item.VoiceId ?? "onyx", CancellationToken.None) : null;
+                    var wav = engine switch
+                    {
+                        VoiceEngine.OpenAI => await _openAi.SynthesizeAsync(item.Text, item.VoiceId ?? "onyx", CancellationToken.None),
+                        VoiceEngine.ElevenLabs => await _elevenLabs.SynthesizeAsync(item.Text, item.VoiceId ?? "", CancellationToken.None),
+                        _ => null
+                    };
                     await _sink.PlayAsync(item with { WavAudio = wav }, Math.Max(0.3f, volume), CancellationToken.None);
                     results.Add($"✓ {who}: {_sink.LastVoiceSource}");
                 }
@@ -822,6 +829,8 @@ public partial class MainWindow : Window
         finally { _sink.Engine = before; }
         if (engine == VoiceEngine.OpenAI && results.Any(r => r.Contains("OpenAI voice")) == false)
             results.Add("(OpenAI voices need AI on and a saved key; the free voice spoke instead.)");
+        if (engine == VoiceEngine.ElevenLabs && results.Any(r => r.Contains("ElevenLabs voice")) == false)
+            results.Add("(ElevenLabs voices need AI on, a saved ElevenLabs key and a voice ID; the free voice spoke instead.)");
         return string.Join("\n", results) + "\n\nPress Save to keep this voice choice.";
     }
 

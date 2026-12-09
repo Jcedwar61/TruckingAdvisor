@@ -1,5 +1,10 @@
 # Changelog - TruckingAdvisor
 
+## [Unreleased]
+
+### Added
+- **ElevenLabs voices.** Pick **ElevenLabs voices** under Voices in AI settings, paste your ElevenLabs key (saved encrypted for your Windows account, like the OpenAI and DeepSeek keys) and a voice ID from your Voice Library. Free voices still speak whenever ElevenLabs can't. ElevenLabs characters count toward the daily spend limit, using an estimate of $300 per million characters unless you enter your own price.
+
 ## [v3.9.1] - 2026-11-27
 Fixes from a full security and reliability audit.
 

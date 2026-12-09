@@ -72,7 +72,7 @@ public sealed class WindowsAudioSink : IAudioSink
                 // OpenAI voices arrive as MP3; the realtime mode hands over WAV. Tell them apart by their header.
                 bool isWav = audio[0] == 'R' && audio[1] == 'I' && audio[2] == 'F' && audio[3] == 'F';
                 var (s, r) = isWav ? DecodeWav(audio) : DecodeMp3(audio);
-                if (s.Length > 0) return (s, r, "OpenAI voice");
+                if (s.Length > 0) return (s, r, Engine == VoiceEngine.ElevenLabs ? "ElevenLabs voice" : "OpenAI voice");
                 Problem("The OpenAI voice returned no audio; using a free voice instead.");
             }
             catch (Exception ex)
