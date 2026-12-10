@@ -224,6 +224,7 @@ public static class Guide
                 "• AI uses your own OpenAI and/or DeepSeek key, stored encrypted for your Windows account (never in a plain file). Daily request and spending limits stop it before it costs more than you allow.",
                 "• No model names to choose: pick AI quality (Economy, Balanced, Best) and TruckingAdvisor uses the best built-in model your key can use, switching automatically if OpenAI retires one.",
                 "• Voices: the on-device voices are free and offline once downloaded (Kokoro is the most natural, one voice per character; Supertonic is smaller and faster). Free Microsoft neural voices, Windows voices or OpenAI voices with your key also work. Settings > Test voices plays a sample of each.",
+                "• ElevenLabs voices (the most lifelike): save your ElevenLabs key in Settings > ElevenLabs and pick ElevenLabs voices. Everyone gets their own voice from your ElevenLabs account, matched by gender and accent, and keeps it (Reassign voices starts over). Lines use your ElevenLabs credits; when they run out, or ElevenLabs can't be reached, the free voices speak instead.",
                 "• Realtime voice mode answers faster (costs more).",
                 "• Pick separate audio devices for the radio, dispatch and co-driver; clean audio turns off the radio static.",
                 "• Co-driver personality: Professional, Friendly, Old-School Trucker, Strict Instructor, or Minimal (only important warnings).",

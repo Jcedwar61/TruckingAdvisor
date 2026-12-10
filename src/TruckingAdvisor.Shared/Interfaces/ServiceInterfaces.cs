@@ -28,7 +28,9 @@ public sealed record AudioItem(
     bool ApplyCbEffects = false,
     byte[]? WavAudio = null,
     string? VoiceId = null,
-    string? NeuralVoice = null);
+    string? NeuralVoice = null,
+    /// <summary>Who is speaking (radio handle), so cloud voices can keep each character's own voice.</summary>
+    string? Speaker = null);
 
 /// <summary>Plays one item and completes when playback really ends (or is cancelled).</summary>
 public interface IAudioSink

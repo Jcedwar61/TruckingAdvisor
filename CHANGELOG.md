@@ -1,5 +1,14 @@
 # Changelog - TruckingAdvisor
 
+## [v3.10.0] - 2026-12-10
+
+### ElevenLabs voices
+- **New voice engine: ElevenLabs**, the most lifelike voices in the app, with your own ElevenLabs key (Settings > ElevenLabs, stored encrypted like the other keys and only ever sent to api.elevenlabs.io).
+- **Nothing to pick.** Every trucker, your dispatcher and your co-driver are matched to their own voice from your ElevenLabs account: right gender and accent (taken from their free voice), premade voices first because they work on every plan, and no two characters sharing a voice while the account has enough. Voices you add to your account on elevenlabs.io are used too. The cast is remembered, so nobody's voice changes between sessions; **Reassign voices** starts over.
+- **Models chosen for you:** the fast Flash model (lowest delay, half the credits) for radio talk; the most natural model when AI quality is Best. A model or voice your plan can't use is skipped automatically.
+- **Never silent:** when your credits run out, the key is wrong, ElevenLabs is busy or unreachable, the free voices speak that line and you get one notice (not one per line). Settings > **Check key** shows how many voices you have and how much of the month's characters are used.
+- ElevenLabs characters are counted in Settings but never against your daily AI request or spend limits, since ElevenLabs bills its own credits.
+
 ## [v3.9.1] - 2026-11-27
 Fixes from a full security and reliability audit.
 

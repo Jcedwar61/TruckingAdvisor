@@ -24,7 +24,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     env:
-      VERSION: 3.9.1
+      VERSION: 3.10.0
     steps:
       - uses: actions/checkout@v4
 
@@ -268,7 +268,7 @@ jobs:
       id-token: write       # build provenance attestation
       attestations: write
     env:
-      VERSION: 3.9.1
+      VERSION: 3.10.0
       BUILD_VERSION: ${{ needs.build.outputs.version }}
     steps:
       - uses: actions/checkout@v4

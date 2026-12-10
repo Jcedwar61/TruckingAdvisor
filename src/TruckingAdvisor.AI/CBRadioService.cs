@@ -674,7 +674,7 @@ public sealed partial class CBRadioService : ICBRadioService
         // Without OpenAI audio, the sink speaks Text with a Windows voice.
         await _audio.EnqueueAndWaitAsync(
             new AudioItem(text, priority, channel == DispatchChannel ? "dispatcher" : "cb", ApplyCbEffects: true, WavAudio: wav, VoiceId: voiceId,
-                NeuralVoice: neuralVoice ?? NeuralVoiceFor(handle)), ct);
+                NeuralVoice: neuralVoice ?? NeuralVoiceFor(handle), Speaker: handle), ct);
     }
 
     /// <summary>Each speaker keeps their own free neural voice.</summary>

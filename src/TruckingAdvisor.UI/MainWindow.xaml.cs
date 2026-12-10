@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private readonly AiSettings _aiSettings;
     private readonly OpenAiClientService _openAi;
     private readonly DeepSeekClient _deepSeek;
+    private readonly ElevenLabsClient _elevenLabs;   // ElevenLabs voices (optional, the player's own key)
     private readonly LlmRouter _llm;   // picks OpenAI or DeepSeek per job (quick replies vs conversations)
     private readonly TruckingAdvisorDatabase _db;
     private readonly VirtualCompanyProfile _company;
@@ -83,6 +84,7 @@ public partial class MainWindow : Window
         _aiSettings = AiSettings.Load();
         _openAi = new OpenAiClientService(_aiSettings, new AiUsageTracker(AiUsageTracker.DefaultPath));
         _deepSeek = new DeepSeekClient(_aiSettings, _openAi.Usage);
+        _elevenLabs = new ElevenLabsClient(_aiSettings, _openAi.Usage, voiceMapPath: ElevenLabsClient.DefaultMapPath);
         _llm = new LlmRouter(_openAi, _deepSeek, _aiSettings);
         _db = new TruckingAdvisorDatabase();
         _company = _db.LoadCompany();
@@ -174,6 +176,8 @@ public partial class MainWindow : Window
         };
         ApplyAudioSettings();
         _sink.VoiceProblem += msg => Dispatcher.BeginInvoke(() => ShowNotice(msg));
+        _sink.CloudVoice = (item, ct) => _elevenLabs.SynthesizeAsync(item, _sink.DefaultNeuralVoice, ct);
+        _elevenLabs.Problem += msg => Dispatcher.BeginInvoke(() => ShowNotice(msg));
         _audio.PlaybackFailed += (_, ex) => Dispatcher.BeginInvoke(() =>
         {
             if (DateTime.UtcNow - _lastPlaybackNotice < TimeSpan.FromMinutes(2)) return;
@@ -797,9 +801,9 @@ public partial class MainWindow : Window
         var lines = new (string Who, AudioItem Item, float Volume)[]
         {
             ("Big Red (CB)", new AudioItem("Breaker one-nine, this is Big Red. I hear you loud and clear, driver.", AudioPriority.Normal, "cb", ApplyCbEffects: true,
-                VoiceId: "onyx", NeuralVoice: "en-US-ChristopherNeural|-45%|-8Hz"), _aiSettings.RadioVolume),
+                VoiceId: "onyx", NeuralVoice: "en-US-ChristopherNeural|-45%|-8Hz", Speaker: "Big Red"), _aiSettings.RadioVolume),
             ("Dispatch", new AudioItem($"{_company.DisplayHandle}, this is dispatch. Radio check, you're coming through fine.", AudioPriority.Normal, "dispatcher", ApplyCbEffects: true,
-                VoiceId: "coral", NeuralVoice: "en-US-AriaNeural|-38%|+0Hz"), _aiSettings.DispatcherVolume),
+                VoiceId: "coral", NeuralVoice: "en-US-AriaNeural|-38%|+0Hz", Speaker: "Dispatch"), _aiSettings.DispatcherVolume),
             ("Co-driver", new AudioItem("Co-driver here. Voices are working.", AudioPriority.Normal, "advisor"), _aiSettings.AdvisorVolume)
         };
         var results = new List<string>();
@@ -822,6 +826,10 @@ public partial class MainWindow : Window
         finally { _sink.Engine = before; }
         if (engine == VoiceEngine.OpenAI && results.Any(r => r.Contains("OpenAI voice")) == false)
             results.Add("(OpenAI voices need AI on and a saved key; the free voice spoke instead.)");
+        if (engine == VoiceEngine.ElevenLabs && results.Any(r => r.Contains("ElevenLabs voice")) == false)
+            results.Add(_elevenLabs.HasKey
+                ? $"(ElevenLabs didn't speak: {_elevenLabs.LastError ?? "unknown problem"} The free voice spoke instead.)"
+                : "(ElevenLabs voices need your ElevenLabs key: Settings > ElevenLabs. The free voice spoke instead.)");
         return string.Join("\n", results) + "\n\nPress Save to keep this voice choice.";
     }
 
@@ -844,7 +852,7 @@ public partial class MainWindow : Window
 
     private void BtnAiSettings_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new AiSettingsWindow(_aiSettings, _openAi, _llm, _company, TestVoicesAsync, TestMicrophoneAsync) { Owner = this };
+        var dlg = new AiSettingsWindow(_aiSettings, _openAi, _llm, _company, TestVoicesAsync, TestMicrophoneAsync, _elevenLabs) { Owner = this };
         if (dlg.ShowDialog() == true)
         {
             _db.SaveCompany(_company);
