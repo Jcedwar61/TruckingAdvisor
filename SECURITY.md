@@ -18,6 +18,7 @@ TruckingAdvisor is open source. Everything it does on your PC and on the network
 | Free Microsoft voices | The default voice engine sends each line to be spoken (trucker replies, dispatch, co-driver, and Twitch viewer lines read on air) to Microsoft's Edge read-aloud service (`speech.platform.bing.com`), even with AI off. | Text only, no account. Choose on-device or Windows voices in Settings to keep speech entirely on your PC. |
 | OpenAI | HTTPS calls to `api.openai.com/v1` (chat, transcription, speech, realtime voice) only when you enable AI and save your own key. | Daily request and spend limits, checked before every request (fallbacks, voices, transcription and realtime included). Spending uses cautious built-in price estimates per model unless you enter your own prices. Usage shown in settings. |
 | DeepSeek | Optional HTTPS calls to `api.deepseek.com` (trucker conversations) only when you save a DeepSeek key. | Counts against the same daily limits. |
+| ElevenLabs | Optional HTTPS calls to `api.elevenlabs.io` (each line to be spoken, the list of voices on your account, and your monthly character count) only when you save an ElevenLabs key and choose ElevenLabs voices. | Paid from your own ElevenLabs credits; characters are counted in Settings. Which voice each character got is kept in `elevenlabs-voices.json` (voice ids only). |
 | Twitch chat | When you turn it on, reads your channel's chat anonymously over Twitch's TLS chat connection (`irc.chat.twitch.tv`). | Read-only: no login or token, nothing is posted. Viewer names and messages are not written to the log or to Copy Diagnostics. |
 | Stream overlay & SimHub panel | A small web server on `localhost:8789` for OBS / Streamlabs and SimHub. | Listens on this PC only unless you tick Allow LAN. Read-only. Answers only requests addressed to localhost (or, with LAN on, to an IP address or this PC's name) and refuses requests from other websites, so a web page you visit can't read your truck, location or radio lines. |
 | Convoy CB | Relays encrypted radio lines between friends through `ntfy.sh` (or your own ntfy server). | End-to-end encrypted with AES-GCM (protocol v2). Codes are at least 12 letters or digits; **Generate code** makes a random 16-character (80-bit) one. The key comes from the code via PBKDF2-SHA256 (600,000 rounds) and HKDF, and the relay topic is derived separately, so the relay sees only ciphertext. Packets carry a send time and are refused if more than 10 minutes off or already seen. Anyone with the code can read and send, so each PC limits what others can do: at most 16 members, per-PC rate limits, a bounded playback queue, length-limited and cleaned text, known voices only, and your own blocked words. |
@@ -25,8 +26,8 @@ TruckingAdvisor is open source. Everything it does on your PC and on the network
 ## Your API key
 
 - The desktop app encrypts it with Windows DPAPI (current user) in `%LOCALAPPDATA%\TruckingAdvisor\openai_key.dpapi`. There is no plaintext fallback.
-- A DeepSeek key, if you add one, is stored the same way in `deepseek_key.dpapi`.
-- Each key is only ever sent in the `Authorization` header to the endpoint it was saved for, over HTTPS (plain HTTP only to a server on this PC), and never logged or shown again. Key files are written atomically, so a crash can't truncate them.
+- A DeepSeek key, if you add one, is stored the same way in `deepseek_key.dpapi`, and an ElevenLabs key in `elevenlabs_key.dpapi`.
+- Each key is only ever sent to the endpoint it was saved for (in the `Authorization` header; ElevenLabs uses its `xi-api-key` header), over HTTPS (plain HTTP only to a server on this PC), and never logged or shown again. Key files are written atomically, so a crash can't truncate them.
 
 ## Local data
 

@@ -18,6 +18,9 @@ public sealed class AiSettingsWindow : Window
     private readonly AiSettings _s;
     private readonly OpenAiClientService _client;
     private readonly LlmRouter? _router;
+    private readonly ElevenLabsClient? _eleven;
+    private readonly PasswordBox _elKey = new();
+    private readonly TextBlock _elStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly ComboBox _rating = new(), _writer = new();
     private readonly PasswordBox _dsKey = new();
     private readonly TextBlock _dsKeyStatus = new() { TextWrapping = TextWrapping.Wrap };
@@ -55,8 +58,9 @@ public sealed class AiSettingsWindow : Window
     private readonly CheckBox _updateOnExit = new() { Content = "Install a downloaded update when I close the app" };
 
     public AiSettingsWindow(AiSettings settings, OpenAiClientService client, LlmRouter? router, VirtualCompanyProfile company,
-        Func<VoiceEngine, Task<string>>? testVoices = null, Func<int, Task<string>>? testMic = null)
+        Func<VoiceEngine, Task<string>>? testVoices = null, Func<int, Task<string>>? testMic = null, ElevenLabsClient? elevenLabs = null)
     {
+        _eleven = elevenLabs;
         _testVoices = testVoices;
         _testMic = testMic;
         _s = settings;
@@ -106,7 +110,8 @@ public sealed class AiSettingsWindow : Window
             "Windows voices (offline, more robotic)",
             "OpenAI voices (uses your API key; costs money)",
             "On-device voice (natural, offline, one-time ~145 MB download)",
-            "On-device voice, best quality (offline, ~150 MB download; slower to start speaking)"
+            "On-device voice, best quality (offline, ~150 MB download; slower to start speaking)",
+            "ElevenLabs voices (the most lifelike; uses your ElevenLabs key and credits)"
         };
         form.Children.Add(Row("Truckers & co-driver speak with", _voiceEngine));
         var testRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(150, 4, 0, 0) };
@@ -125,6 +130,38 @@ public sealed class AiSettingsWindow : Window
             Text = "Each trucker, your dispatcher and your co-driver have their own voice. If the free neural voices can't be reached (no internet), a Windows voice speaks instead, so nobody goes silent. The on-device voice needs no internet and costs nothing; it downloads once and then stays on this PC.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, FontSize = 11
         }));
+
+        form.Children.Add(Header("ElevenLabs (optional)"));
+        form.Children.Add(Indent(new TextBlock
+        {
+            Text = "Add your ElevenLabs key and pick \"ElevenLabs voices\" above. Every trucker, your dispatcher and your co-driver are matched to " +
+                   "their own voice from your ElevenLabs account (right gender and accent; voices you add on elevenlabs.io are used too) and keep it. " +
+                   "Lines use your ElevenLabs credits, so the free voices take over when credits run out or ElevenLabs can't be reached. Get a key at elevenlabs.io.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, FontSize = 11
+        }));
+        form.Children.Add(Row("ElevenLabs API key", _elKey));
+        var elButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(150, 4, 0, 0) };
+        elButtons.Children.Add(Button("Save key (encrypted)", async (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(_elKey.Password)) { _elStatus.Text = "Paste a key first."; return; }
+            ApiKeyStore.Save(_elKey.Password, AiLlmProvider.ElevenLabs);
+            _elKey.Clear();
+            _elStatus.Text = "Key saved (encrypted for your Windows account). Checking it...";
+            await CheckElevenLabsAsync();
+        }));
+        elButtons.Children.Add(Button("Check key", async (_, _) => await CheckElevenLabsAsync()));
+        elButtons.Children.Add(Button("Reassign voices", (_, _) =>
+        {
+            _eleven?.ResetAssignments();
+            _elStatus.Text = "Everyone will be matched to a voice again on their next line.";
+        }));
+        elButtons.Children.Add(Button("Delete saved key", (_, _) =>
+        {
+            ApiKeyStore.Delete(AiLlmProvider.ElevenLabs);
+            _elStatus.Text = "Saved key deleted. The free voices will speak.";
+        }));
+        form.Children.Add(elButtons);
+        form.Children.Add(Indent(_elStatus));
 
         form.Children.Add(Header("Speech recognition (push-to-talk)"));
         form.Children.Add(_mic);
@@ -308,6 +345,9 @@ public sealed class AiSettingsWindow : Window
         _radioVol.Value = _s.RadioVolume;
         _dispatchVol.Value = _s.DispatcherVolume;
         _advisorVol.Value = _s.AdvisorVolume;
+        _elStatus.Text = ApiKeyStore.Exists(AiLlmProvider.ElevenLabs)
+            ? "A key is saved (encrypted for your Windows account)." + (_eleven?.LastError is { } elErr ? $" Last problem: {elErr}" : "")
+            : "No key saved (optional).";
         _rating.SelectedIndex = (int)_s.Rating;
         _writer.SelectedIndex = (int)_s.ConversationWriter;
         _dsKeyStatus.Text = ApiKeyStore.Exists(AiLlmProvider.DeepSeek) ? "A key is saved (encrypted for your Windows account)." : "No key saved (optional).";
@@ -319,7 +359,18 @@ public sealed class AiSettingsWindow : Window
         _usage.Text = $"Today: {u.Today.Requests} requests, {u.Today.InputTokens + u.Today.OutputTokens:N0} tokens, ~${u.Today.EstimatedCostUsd:F4}\n" +
                       $"All time: {u.Lifetime.Requests} requests, {u.Lifetime.InputTokens + u.Lifetime.OutputTokens:N0} tokens, ~${u.Lifetime.EstimatedCostUsd:F4}" +
                       (_client.LastError is { } err ? $"\nLast error: {err}" : string.Empty) +
-                      (_router?.DeepSeek.LastError is { } dsErr ? $"\nLast DeepSeek error: {dsErr}" : string.Empty);
+                      (_router?.DeepSeek.LastError is { } dsErr ? $"\nLast DeepSeek error: {dsErr}" : string.Empty) +
+                      (u.Today.ElevenLabsCharacters > 0 || u.Lifetime.ElevenLabsCharacters > 0
+                          ? $"\nElevenLabs: {u.Today.ElevenLabsCharacters:N0} characters today, {u.Lifetime.ElevenLabsCharacters:N0} all time (paid from your ElevenLabs credits)"
+                          : string.Empty);
+    }
+
+    private async Task CheckElevenLabsAsync()
+    {
+        if (_eleven is null) return;
+        _elStatus.Text = "Checking with ElevenLabs...";
+        try { _elStatus.Text = (await _eleven.CheckAsync()).Message; }
+        catch (Exception ex) { _elStatus.Text = $"Check failed: {ex.Message}"; }
     }
 
     /// <summary>Shows which AI and model writes the truckers' conversations, so it's never a mystery.</summary>

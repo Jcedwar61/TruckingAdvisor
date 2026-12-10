@@ -26,6 +26,8 @@ public sealed class AiUsageTracker
         public double SpeechSeconds { get; set; }
         public long TtsCharacters { get; set; }
         public decimal EstimatedCostUsd { get; set; }
+        /// <summary>Characters spoken by ElevenLabs (billed as credits on the player's ElevenLabs plan, not here).</summary>
+        public long ElevenLabsCharacters { get; set; }
     }
 
     public sealed class Ledger
@@ -193,6 +195,21 @@ public sealed class AiUsageTracker
             t.OutputTokens += u.Output;
             t.EstimatedCostUsd += cost;
         });
+    }
+
+    /// <summary>
+    /// ElevenLabs is paid from the player's own monthly credits, so it isn't counted as an AI request or in the
+    /// dollar estimate (a voice line must never be what trips the daily AI limit); only the characters are counted.
+    /// </summary>
+    public void RecordElevenLabs(int characters)
+    {
+        lock (_sync)
+        {
+            RollDay();
+            Data.Today.ElevenLabsCharacters += characters;
+            Data.Lifetime.ElevenLabsCharacters += characters;
+            Save();
+        }
     }
 
     private void Record(Reservation? reservation, Action<Totals> apply)

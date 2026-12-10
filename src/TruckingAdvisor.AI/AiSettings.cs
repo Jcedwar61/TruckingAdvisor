@@ -10,7 +10,9 @@ public enum AiLlmProvider
     OpenAICompatible,
     Offline,
     /// <summary>DeepSeek (its own key; OpenAI-compatible API). Used for trucker conversations when it has a key.</summary>
-    DeepSeek
+    DeepSeek,
+    /// <summary>ElevenLabs voices (its own key; only ever sent to api.elevenlabs.io). Not a chat provider.</summary>
+    ElevenLabs
 }
 
 /// <summary>How the AI voices on the radio talk.</summary>
@@ -225,6 +227,7 @@ public sealed class AiSettings
             AiLlmProvider.OpenAI => TryUri(ApiBaseUrl),
             AiLlmProvider.OpenAICompatible => TryUri(string.IsNullOrWhiteSpace(CustomChatEndpoint) ? ApiBaseUrl : CustomChatEndpoint),
             AiLlmProvider.DeepSeek => TryUri(string.IsNullOrWhiteSpace(DeepSeekBaseUrl) ? "https://api.deepseek.com" : DeepSeekBaseUrl),
+            AiLlmProvider.ElevenLabs => TryUri(ElevenLabsClient.ApiBase),
             _ => null
         };
         return IsSecureEndpoint(u) ? u : null;

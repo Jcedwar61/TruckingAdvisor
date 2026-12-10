@@ -39,6 +39,11 @@ public sealed class WindowsAudioSink : IAudioSink
     public string DefaultNeuralVoice { get; set; } = "en-US-AndrewNeural|+0%|+0Hz";
     /// <summary>On-device voice (offline). Set once at startup; null keeps the network voice in use.</summary>
     public LocalVoiceSynthesizer? Local { get; set; }
+    /// <summary>
+    /// Cloud voice for <see cref="VoiceEngine.ElevenLabs"/>: MP3 for a line, or null to let the free voices speak it.
+    /// It reports its own problems (quota, key), so a null here isn't announced again.
+    /// </summary>
+    public Func<AudioItem, CancellationToken, Task<byte[]?>>? CloudVoice { get; set; }
 
     /// <summary>A voice couldn't be produced or played (shown to the player once in a while, always logged).</summary>
     public event Action<string>? VoiceProblem;
@@ -78,6 +83,24 @@ public sealed class WindowsAudioSink : IAudioSink
             catch (Exception ex)
             {
                 Problem("The OpenAI voice audio couldn't be decoded; using a free voice instead.", ex);
+            }
+        }
+        if (Engine == VoiceEngine.ElevenLabs && CloudVoice is not null)
+        {
+            try
+            {
+                byte[]? mp3 = await CloudVoice(item, ct);
+                if (mp3 is { Length: > 0 })
+                {
+                    var (s, r) = DecodeMp3(mp3);
+                    if (s.Length > 0) return (Normalize(s), r, "ElevenLabs voice");
+                    Problem("The ElevenLabs voice returned no audio; using a free voice instead.");
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                Problem("The ElevenLabs voice audio couldn't be played; using a free voice instead.", ex);
             }
         }
         if (Engine is VoiceEngine.Local or VoiceEngine.LocalKokoro && Local is { IsReady: true })
