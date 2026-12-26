@@ -29,6 +29,7 @@ public class UpdateCheckerTests
         public byte[] InstallerBytes = Installer;
         public string Sums = $"{Hash(Installer)}  TruckingAdvisor-Setup-2.9.0.exe\n{new string('a', 64)}  TruckingAdvisor.exe\n";
         public List<string> Requests = new();
+        public HttpContent? InstallerContent;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -36,7 +37,7 @@ public class UpdateCheckerTests
             Requests.Add(url);
             HttpContent content = url.EndsWith("/releases/latest") ? new StringContent(ReleaseJson)
                 : url.EndsWith("SHA256SUMS.txt") ? new StringContent(Sums)
-                : url.EndsWith(".exe") ? new ByteArrayContent(InstallerBytes)
+                : url.EndsWith(".exe") ? InstallerContent ?? new ByteArrayContent(InstallerBytes)
                 : new StringContent("");
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content, RequestMessage = request });
         }
@@ -110,6 +111,32 @@ public class UpdateCheckerTests
 
             await checker.DownloadAsync(update!, dir); // already there and verified
             Assert.Equal(downloads, gh.Requests.Count(r => r.EndsWith(".exe")));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    /// <summary>Sends a little, then goes silent (Wi-Fi dropped).</summary>
+    private sealed class StallingStream : MemoryStream
+    {
+        private bool _sent;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            if (!_sent) { _sent = true; return 10; }
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        }
+    }
+
+    [Fact]
+    public async Task Download_ThatGoesSilent_GivesUp()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "ta-update-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var gh = new FakeGitHub { InstallerContent = new StreamContent(new StallingStream()) };
+            var checker = new UpdateChecker(new Version(2, 8, 1), gh) { IdleTimeout = TimeSpan.FromMilliseconds(200) };
+            var update = await checker.CheckAsync();
+            await Assert.ThrowsAsync<TimeoutException>(() => checker.DownloadAsync(update!, dir).WaitAsync(TimeSpan.FromSeconds(20)));
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }

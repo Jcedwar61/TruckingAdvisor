@@ -621,6 +621,89 @@ public sealed class StreamingTests
         Assert.True(b.Sync.IsEffectiveHost);
     }
 
+    private static string Packet(Node from, ConvoyCrypto crypto, string type, int channel, string text, string? re = null, bool viewer = false, bool ask = false) =>
+        crypto.Seal(JsonSerializer.Serialize(new ConvoyPacket { Type = type, Id = Guid.NewGuid().ToString("N")[..12], Node = from.Sync.NodeId, From = from.Name,
+            Channel = channel, Speaker = "Dispatch", Handle = "Dispatch", Name = from.Name, Text = text, ReplyTo = re, Viewer = viewer, Ask = ask }));
+
+    [Fact]
+    public async Task Convoy_AnswersFromDispatch_DontMoveTheirSenderToAnotherChannel()
+    {
+        var crypto = new ConvoyCrypto(TestConvoyCode);
+        var host = new Node("Jc", "a0a0a0a0a0", host: true, crypto);
+        var zay = new Node("Zay", "b0b0b0b0b0", host: false, crypto);
+        await Meet(host, zay, crypto);
+        int before = zay.Sync.Members.Single().Channel;
+        await zay.Sync.HandleRawAsync(Packet(host, crypto, "ai", CBRadioService.DispatchChannel, "Copy that, driver."));
+        await zay.Sync.HandleRawAsync(Packet(host, crypto, "tx", CBRadioService.DispatchChannel, "any loads out west?", viewer: true));
+        Assert.Equal(before, zay.Sync.Members.Single().Channel);
+        Assert.Contains(zay.Audio.Items.Select(i => i.Text).Concat(zay.Log), s => s.Contains("any loads out west?")); // the question is heard too
+        await zay.Sync.HandleRawAsync(Packet(host, crypto, "tx", 7, "Switching over."));
+        Assert.Equal(7, zay.Sync.Members.Single().Channel);
+    }
+
+    [Fact]
+    public async Task Convoy_ALateHostAnswer_IsNotPlayedAfterOurOwn()
+    {
+        var crypto = new ConvoyCrypto(TestConvoyCode);
+        var host = new Node("Jc", "a0a0a0a0a0", host: true, crypto);
+        var zay = new Node("Zay", "b0b0b0b0b0", host: false, crypto);
+        await Meet(host, zay, crypto);
+        zay.Sync.HostReplyTimeout = TimeSpan.FromMilliseconds(50);
+        zay.Radio.BeginPushToTalk();
+        await zay.Radio.EndPushToTalkAsync("Breaker one nine, anybody out there?");
+        var line = await zay.Transport.NextAsync(crypto, "tx");
+        var own = await zay.Transport.NextAsync(crypto, "ai");         // the host stayed quiet: this PC answered
+        Assert.Equal(line.Id, own.ReplyTo);
+        int played = zay.Audio.Items.Count;
+        await zay.Sync.HandleRawAsync(Packet(host, crypto, "ai", 19, "Sorry, slow internet.", re: line.Id));
+        Assert.Equal(played, zay.Audio.Items.Count);
+    }
+
+    [Fact]
+    public async Task Convoy_AHostOnAnotherChannel_IsNotWaitedFor()
+    {
+        var crypto = new ConvoyCrypto(TestConvoyCode);
+        var host = new Node("Jc", "a0a0a0a0a0", host: true, crypto);
+        var zay = new Node("Zay", "b0b0b0b0b0", host: false, crypto);
+        var ann = new Node("Ann", "c0c0c0c0c0", host: false, crypto);
+        await Meet(host, zay, crypto);
+        await Meet(ann, zay, crypto);
+        await zay.Sync.HandleRawAsync(Packet(host, crypto, "tx", 7, "On seven now."));
+        Assert.Equal(RelayDecision.AnswerLocally, zay.Sync.OnPlayerLine("Anybody out there?", 19, out _));
+    }
+
+    [Fact]
+    public async Task Convoy_Packets_GoOutInTheOrderTheyWereSaid()
+    {
+        var crypto = new ConvoyCrypto(TestConvoyCode);
+        var zay = new Node("Zay", "b0b0b0b0b0", host: false, crypto);
+        for (int i = 0; i < 40; i++) zay.Sync.OnPlayerLine($"line {i}", 19, out _);
+        for (int i = 0; i < 40; i++) Assert.Equal($"line {i}", (await zay.Transport.NextAsync(crypto, "tx")).Text);
+    }
+
+    [Fact]
+    public async Task Convoy_ANewcomerWhoMissedOurHello_GetsAnotherOne()
+    {
+        var crypto = new ConvoyCrypto(TestConvoyCode);
+        var a = new Node("Jc", "a0a0a0a0a0", host: false, crypto);
+        var b = new Node("Zay", "b0b0b0b0b0", host: false, crypto);
+        var c = new Node("Ann", "c0c0c0c0c0", host: false, crypto);
+        a.Sync.HelloSpacing = TimeSpan.FromMilliseconds(200);
+        await a.Sync.HandleRawAsync(Hello(b, crypto));
+        await a.Transport.NextAsync(crypto, "hello");
+        await a.Sync.HandleRawAsync(Hello(c, crypto));         // straight after: too soon to answer at once...
+        await a.Transport.NextAsync(crypto, "hello");         // ...but it is answered
+    }
+
+    [Fact]
+    public void SubscribersOnly_LetsVipsIn_AsTheSettingSays()
+    {
+        var gate = new ViewerCallGate(new StreamSettings { TwitchEnabled = true, SubscribersOnly = true });
+        TwitchChatMessage Msg(string name, bool vip) => new(name, name, "!cb how's the road ahead?") { IsVip = vip };
+        Assert.Null(gate.TryAccept(Msg("viewer", false), out _));
+        Assert.NotNull(gate.TryAccept(Msg("vip", true), out _));
+    }
+
     [Fact]
     public async Task Convoy_TwitchViewerLine_IsSharedAndPlayedOnTheOtherPc()
     {

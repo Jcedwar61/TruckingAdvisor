@@ -114,14 +114,13 @@ public sealed class InputBindingSet
         return previous;
     }
 
-    public void Clear(string actionId) => Bindings.Remove(actionId);
+    public void Clear(string actionId) => Bindings[actionId] = new();
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
     public void Save(string path)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(this, Json));
+        Diagnostics.AtomicFile.Write(path, JsonSerializer.Serialize(this, Json));
     }
 
     /// <summary>

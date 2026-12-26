@@ -1,3 +1,4 @@
+using TruckingAdvisor.Shared.Diagnostics;
 using System.Text.Json;
 
 namespace TruckingAdvisor.AI;
@@ -98,9 +99,21 @@ public sealed class AiUsageTracker
         }
     }
 
+    /// <summary>The daily request limit alone: what applies to free AI, which the spend limit must not stop.</summary>
+    public bool IsOverRequestLimit(AiSettings s)
+    {
+        lock (_sync)
+        {
+            RollDay();
+            return OverRequests(s);
+        }
+    }
+
+    private bool OverRequests(AiSettings s) => s.DailyRequestLimit > 0 && Data.Today.Requests >= s.DailyRequestLimit;
+
     private bool OverLimit(AiSettings s, decimal extra)
     {
-        if (s.DailyRequestLimit > 0 && Data.Today.Requests >= s.DailyRequestLimit) return true;
+        if (OverRequests(s)) return true;
         if (s.DailySpendLimitUsd <= 0) return false;
         decimal committed = Data.Today.EstimatedCostUsd + _pending;
         return committed >= s.DailySpendLimitUsd || committed + extra > s.DailySpendLimitUsd;
@@ -110,19 +123,27 @@ public sealed class AiUsageTracker
     /// Checks the daily limits and, if there's room, counts one request and holds <paramref name="estimatedCostUsd"/>
     /// against the spend limit, atomically. Null means the limit is reached: don't send the request.
     /// </summary>
-    public Reservation? TryReserve(AiSettings s, decimal estimatedCostUsd = 0m)
+    public Reservation? TryReserve(AiSettings s, decimal estimatedCostUsd = 0m) => Reserve(s, estimatedCostUsd, free: false);
+
+    /// <summary>The same for a free AI service: counted as a request, never against the spend limit.</summary>
+    public Reservation? TryReserveFree(AiSettings s) => Reserve(s, 0m, free: true);
+
+    private Reservation? Reserve(AiSettings s, decimal estimatedCostUsd, bool free)
     {
         if (estimatedCostUsd < 0) estimatedCostUsd = 0;
+        Reservation reservation;
         lock (_sync)
         {
             RollDay();
-            if (OverLimit(s, estimatedCostUsd)) return null;
+            if (free ? OverRequests(s) : OverLimit(s, estimatedCostUsd)) return null;
             Data.Today.Requests++;
             Data.Lifetime.Requests++;
             _pending += estimatedCostUsd;
-            Save();
-            return new Reservation(this, Data.Day, estimatedCostUsd);
+            Snapshot();
+            reservation = new Reservation(this, Data.Day, estimatedCostUsd);
         }
+        WriteOut();
+        return reservation;
     }
 
     // ---- Recording actual usage. Without a reservation the request is counted here (older callers, tests). ----
@@ -208,8 +229,9 @@ public sealed class AiUsageTracker
             RollDay();
             Data.Today.ElevenLabsCharacters += characters;
             Data.Lifetime.ElevenLabsCharacters += characters;
-            Save();
+            Snapshot();
         }
+        WriteOut();
     }
 
     private void Record(Reservation? reservation, Action<Totals> apply)
@@ -229,8 +251,9 @@ public sealed class AiUsageTracker
                 if (!counted) t.Requests++;
                 apply(t);
             }
-            Save();
+            Snapshot();
         }
+        WriteOut();
     }
 
     private void Release(Reservation reservation)
@@ -257,14 +280,33 @@ public sealed class AiUsageTracker
         }
     }
 
-    private void Save()
+    private readonly object _fileLock = new();
+    private byte[]? _unsaved;
+
+    /// <summary>Takes a copy to write (call inside the lock); <see cref="WriteOut"/> puts it on disk outside it.</summary>
+    private void Snapshot()
+    {
+        if (_path is not null) _unsaved = JsonSerializer.SerializeToUtf8Bytes(Data);
+    }
+
+    /// <summary>
+    /// Writes the newest copy before returning. Outside the main lock, so the window (which asks about the limit many
+    /// times a second) never waits for the disk.
+    /// </summary>
+    private void WriteOut()
     {
         if (_path is null) return;
-        try
+        lock (_fileLock)
         {
-            // Atomic replace, keeping the previous good copy as .bak: a crash mid-write can't reset today's spend to zero.
-            AtomicFile.Write(_path, System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(Data)), keepBackup: true);
+            byte[]? bytes;
+            lock (_sync) { bytes = _unsaved; _unsaved = null; }
+            if (bytes is null) return; // another call already wrote this change along with its own
+            try
+            {
+                // Atomic replace, keeping the previous good copy as .bak: a crash mid-write can't reset today's spend to zero.
+                AtomicFile.Write(_path, bytes, keepBackup: true);
+            }
+            catch { /* usage logging must never break the radio */ }
         }
-        catch { /* usage logging must never break the radio */ }
     }
 }

@@ -10,11 +10,11 @@ Everything except the AI radio works offline with no account. If AI is off or un
 
 ## Quick start
 
-1. Download **TruckingAdvisor-Setup-3.10.0.exe** from the [latest release](https://github.com/Jcedwar61/TruckingAdvisor/releases/latest) and run it. It installs for your Windows account only (no admin prompt) and needs 64-bit Windows 10 or 11. .NET doesn't need to be installed.
+1. Download **TruckingAdvisor-Setup-3.11.0.exe** from the [latest release](https://github.com/Jcedwar61/TruckingAdvisor/releases/latest) and run it. It installs for your Windows account only (no admin prompt) and needs 64-bit Windows 10 or 11. .NET doesn't need to be installed.
    - Windows SmartScreen may warn because the installer isn't code-signed: choose **More info > Run anyway**.
 2. Start TruckingAdvisor. It searches every drive for American Truck Simulator (and ETS2): Steam's registry entries and library list, Windows' installed-programs list, and common folders like `D:\SteamLibrary`. If the telemetry plugin is missing it offers to install it. If the game isn't found, **Install Telemetry Plugin** lets you pick the game folder.
 3. Start ATS. The header shows **CONNECTED TO ATS** once data flows.
-4. Optional: **AI & Radio Settings** → enable AI, paste your OpenAI key (and optionally a DeepSeek or ElevenLabs key), turn on the microphone, set your CB handle.
+4. Optional: **AI & Radio Settings** → enable AI, set up a free service under **Free AI** (or paste your own OpenAI, DeepSeek or ElevenLabs key), turn on the microphone, set your CB handle.
 
 No game handy? Use the **TruckingAdvisor (demo data)** Start-menu shortcut. Demo values are clearly bannered and never saved.
 
@@ -42,8 +42,9 @@ The window can be resized and maximized (drag the divider between the dashboard 
 | Diagnostics | Log file (scrubbed of personal details), **More > Copy Diagnostics**, **More > Record a Session** (raw telemetry for bug reports; replay with `--replay file`). |
 | Speech recognition | Whisper on your PC (free, offline, private; one-time model download) or OpenAI with AI on. Mic stays ready so first words aren't clipped; silence is never sent; your handle, truckers, cities and CB slang are recognized. **Settings > Test microphone**. |
 | Voices | **On-device voices**, free and offline after one one-time download: Supertonic (10 voices) or Kokoro (54 voices, the more natural of the two, one per character). Also Free Microsoft neural voices, Windows voices, OpenAI voices with your key, or **ElevenLabs** voices with your ElevenLabs key (the most lifelike; each character is matched to their own voice on your account). Each trucker, dispatch and the co-driver has their own voice, and every line is levelled to the same loudness. **Settings > Test voices** plays a sample. |
+| Free AI | **Settings > Free AI**: Google Gemini, Groq, Cloudflare Workers AI, NVIDIA, Z.ai, Cohere, SambaNova and OpenRouter with a free key from their website, or Ollama and LM Studio on your own PC. Set up as many as you like: when one runs out of its free allowance the next one answers, then your paid keys, then the offline lines. See [Free AI](#free-ai). |
 | AI models | Nothing to pick: choose **AI quality** (Economy / Balanced / Best); built-in model lists, automatic fallback if a model is unavailable. Each job gets its own model: the quickest for replies to you, the strongest writer for the truckers' conversations. |
-| Trucker conversations | With AI on, the truckers talk to each other in real back-and-forth conversations, each reply building on the last (stories, questions, friendly arguments, the road you're on), and sometimes chime in after one answers you. Push-to-talk cuts in any time. Optional **DeepSeek** key: DeepSeek writes the conversations while OpenAI answers you, each covering for the other. |
+| Trucker conversations | With AI on, the truckers talk to each other in real back-and-forth conversations, each reply building on the last (stories, questions, friendly arguments, the road you're on), and sometimes chime in after one answers you. Push-to-talk cuts in any time. Optional **DeepSeek** key: DeepSeek writes the conversations while OpenAI answers you, each covering for the other. Free AI services do both jobs. |
 | Radio language | **R-rated** by default (uncensored: heavy swearing, raunchy and dark humour; only slurs/hate and anything involving minors are off limits) or **TV-friendly** (clean, for family or streaming), for every AI voice. Settings > Radio language, or bind it to a wheel button. |
 | Twitch chat on the CB | **More > Twitch, Overlay, SimHub & Convoy**. Viewers type `!cb`, `!dispatch`, `!mechanic` or `!safety` with a message (or redeem a Channel Points reward) and an AI trucker or crew member answers on your radio, out loud, with your live truck data. No Twitch login or token. Cooldowns, sub-only mode, blocked words. Works with AI off too. |
 | Stream overlay | An OBS / Streamlabs Browser Source (`http://localhost:8789/overlay`) listing the chat commands with a live cooldown, plus a CB radio banner while a viewer is on the air. |
@@ -89,18 +90,36 @@ Open **More > Twitch, Overlay, SimHub & Convoy** and tick **Serve the SimHub pan
 
 Truck readouts come from SimHub's own ATS / ETS2 telemetry, so they keep working with TruckingAdvisor closed. The triple dashboards use only SimHub's own items and read TruckingAdvisor's data with SimHub's `downloadstringasync` from `http://localhost:8789/simhub/dash.json`. The plugin logs what it does to `PluginsData\TruckingAdvisor\plugin.log` in SimHub's folder.
 
+## Free AI
+
+Real AI conversations without paying. In **Settings > Free AI** pick a service, get a key at the address shown, paste it, press **Save key**, tick **Enable AI** and save.
+
+| Service | Good to know |
+| :--- | :--- |
+| Google Gemini | Best to start with. Google account, no card. Leave billing off for that key's project. |
+| Groq | Quickest answers; small daily allowance. |
+| Cloudflare Workers AI | Allowance resets every night. Needs an API token and your account ID. |
+| NVIDIA | Developer account; meant for trying models out. |
+| Z.ai | Only the free GLM Flash models are used. |
+| Cohere | Trial key; about 1,000 answers a month. |
+| SambaNova | A couple of dozen answers a day; a backup. |
+| OpenRouter | Any free model that is available; quality varies. |
+| Ollama, LM Studio | Run on your PC: no key, no limits, nothing leaves it. They share your graphics card with the game. |
+
+The services set these allowances and change them without notice. They may keep what you send or use it to improve their models. They only get text, never your voice: with free AI alone, speech recognition stays on your PC (Whisper), and so can the voices. Free requests count towards the daily request limit, never the spend limit.
+
 ## AI setup and cost
 
-Two voice pipelines (AI & Radio Settings): **Modular** (speech-to-text → chat → text-to-speech; cheapest) or **Realtime** (one OpenAI speech-to-speech session; faster and more natural, costs more, falls back to Modular if it fails). App commands still work in both. Without OpenAI, Windows' built-in offline speech recognition turns your push-to-talk into text, so voice commands and offline radio replies work with no internet. Model names are settings:
+Two voice pipelines (AI & Radio Settings): **Modular** (speech-to-text → chat → text-to-speech; cheapest) or **Realtime** (one OpenAI speech-to-speech session; faster and more natural, costs more, falls back to Modular if it fails). App commands still work in both. Without OpenAI, Whisper or Windows' built-in speech recognition on your PC turns your push-to-talk into text, so voice commands and offline radio replies work with no internet. With an OpenAI key and Balanced quality, these are tried first (Economy and Best use other lists, and the app moves on by itself when a model is retired):
 
 | Setting | Default |
 | :--- | :--- |
-| Chat | `gpt-5.4-mini` |
-| Realtime voice (optional) | `gpt-realtime-mini` |
+| Chat | `gpt-6.1-terra` |
+| Realtime voice (optional) | `gpt-realtime-2.1-mini` |
 | Transcription | `gpt-4o-mini-transcribe` |
-| Voice | `gpt-4o-mini-tts` (or free Windows voices) |
+| Voice | `gpt-4o-mini-tts` (OpenAI ends its voices on 2027-01-06; the free voices take over) |
 
-Check OpenAI's model list for retirement dates and update these when needed. The app counts every request and token, enforces a daily request limit (default 300) and, once you enter prices from openai.com/api/pricing, a daily dollar limit. Your OpenAI dashboard is the source of truth for billing.
+The app counts every request and token and enforces a daily request limit (default 300) and a daily dollar limit, using built-in price estimates unless you enter your own. Your OpenAI dashboard is the source of truth for billing.
 
 Your key is encrypted with Windows DPAPI. See [SECURITY.md](SECURITY.md).
 
@@ -122,7 +141,7 @@ src/
   TruckingAdvisor.Shared        models, enums, interfaces
   TruckingAdvisor.Telemetry     shared-memory layout, parser, reader, game finder (any drive), plugin installer
   TruckingAdvisor.Core          driving coach, scoring, trip tracker, career, fuel/maintenance advisor, audio priority
-  TruckingAdvisor.AI            OpenAI client, CB radio, personalities, memory/relationships, context builder, usage limits
+  TruckingAdvisor.AI            OpenAI, DeepSeek and free AI clients, CB radio, personalities, memory/relationships, context builder, usage limits
   TruckingAdvisor.Audio         Windows playback with CB filter, microphone, push-to-talk hook
   TruckingAdvisor.Data          SQLite storage and report exports
   TruckingAdvisor.Presentation  dashboard view-model (no WPF dependency, so it's testable)

@@ -149,7 +149,10 @@ public sealed class DrivingAnalyzer : IDrivingAnalyzer
         // 4. Longitudinal Dynamics (Harsh Braking & Aggressive Acceleration)
         if (previous is not null)
         {
-            double dt = (current.Timestamp - previous.Timestamp).TotalSeconds;
+            // The speed belongs to the game's frame, not to our poll: use the game clock when there is one.
+            double dt = current.SimulationTimeMicros > 0 && previous.SimulationTimeMicros > 0
+                ? ((double)current.SimulationTimeMicros - previous.SimulationTimeMicros) / 1e6
+                : (current.Timestamp - previous.Timestamp).TotalSeconds;
             if (dt is > 0.02 and < 2.0)
             {
                 float deltaMphPerSec = (float)((current.SpeedMph - previous.SpeedMph) / dt);

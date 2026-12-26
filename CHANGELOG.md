@@ -1,5 +1,47 @@
 # Changelog - TruckingAdvisor
 
+## [v3.11.0] - 2026-12-26
+Free AI, plus fixes from a check of the whole app.
+
+### Free AI
+- **Real AI conversations without paying** (Settings > Free AI). Eight services with a free key: Google Gemini, Groq, Cloudflare Workers AI, NVIDIA, Z.ai, Cohere, SambaNova and OpenRouter. Two that run on your own PC with no key: Ollama and LM Studio.
+- **They cover for each other.** When one runs out of its free allowance or is busy, the next one answers, then your paid keys, then the offline lines. After about 25 seconds without an answer it stops asking further services and uses an offline line.
+- **Free first** by default, so your OpenAI or DeepSeek key is only used as a backup. Untick **Use free AI first** to change that. Free requests count towards the daily request limit, never the spend limit.
+- Keys are stored encrypted like the others and only sent to the service they belong to. These services only get text, never your voice. They may keep what you send, so keep private things off the air.
+
+### AI models
+- **Up-to-date model lists for OpenAI and DeepSeek.** Several older ones are being switched off. The new Balanced model for OpenAI costs more per answer than the old one; your daily spend limit still applies, and Economy is the cheap choice.
+- If every known model is refused, the app now asks the service which models your key can use and tries again.
+- OpenAI is ending its text-to-speech voices on 6 January 2027. After that the free voices speak instead.
+
+### Fixed: trips and career
+- **Demo mode no longer adds its made-up deliveries to your real company.** If the game starts while demo data is showing, your own numbers come back first.
+- **CSV and PDF trip history contain every trip**, not just the last 50. Cancelled jobs no longer show pay, and dates are in your own time zone.
+- **A replayed session** (`--replay`) no longer adds trips to your career.
+- **Cargo damage** is no longer lost at the moment of delivery.
+- A job that was already running when you load a save is marked as started mid-delivery, and loading another profile no longer mixes two jobs.
+- Harsh braking uses the game's own clock, so uneven timing on a busy PC no longer causes false warnings.
+- Trip progress no longer jumps to 100% while the route is being calculated. Gear and cruise show `--` when the game isn't connected.
+
+### Fixed: radio and voices
+- **Talking for more than 30 seconds** sends what you said instead of losing it.
+- Long conversations and slow answers are no longer cut off half-way, and the truckers no longer get the same line twice when working out a reply.
+- **Dispatch has a woman's voice on every voice engine**, and Windows voices match each character.
+- Switching between the two on-device voices while one is speaking can no longer crash the app, and switching during a download fetches the right one.
+- Test voices and saving settings at the same time no longer leaves the wrong voice engine active.
+- Speech without pauses is no longer mistaken for noise.
+- A slow or unreachable ElevenLabs or Microsoft voice service no longer holds up urgent warnings.
+
+### Fixed: convoy, stream and the rest
+- **Convoy lines always arrive in the order they were said**, and a slow answer is no longer played on top of the one you already heard. Two people on different channels each get their answers.
+- Twitch VIPs are recognized. The overlay's ticker and badge show correctly, and `localhost` works where Windows uses IPv6.
+- A cleared key stays cleared after a restart, and binding Enter or Space works.
+- Saving Settings while a headset is unplugged keeps your device choice. Long windows fit on small screens.
+- Roads drawn on the map no longer get a gap at every stop.
+- Learned cities, grades and key bindings are written safely, so a crash can't damage them.
+- An update download that stalls is given up and tried again later.
+- Less work while driving: the hidden map and the setup checklist are no longer redrawn all the time.
+
 ## [v3.10.0] - 2026-12-10
 
 ### ElevenLabs voices

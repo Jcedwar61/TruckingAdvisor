@@ -44,8 +44,9 @@ public sealed class WebSocketRealtimeTransport : IRealtimeTransport
     {
         try
         {
+            using var bye = new CancellationTokenSource(TimeSpan.FromSeconds(1));
             if (_ws.State == WebSocketState.Open)
-                await _ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+                await _ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", bye.Token);
         }
         catch { /* closing is best effort */ }
         _ws.Dispose();
@@ -158,7 +159,7 @@ public sealed class RealtimeVoiceSession : IAsyncDisposable
                 ["output"] = new JsonObject
                 {
                     ["format"] = new JsonObject { ["type"] = "audio/pcm", ["rate"] = SampleRate },
-                    ["voice"] = string.IsNullOrWhiteSpace(voice) ? "ash" : voice
+                    ["voice"] = string.IsNullOrWhiteSpace(voice) ? "ash" : AiModelCatalog.RealtimeVoice(voice)
                 }
             }
         }

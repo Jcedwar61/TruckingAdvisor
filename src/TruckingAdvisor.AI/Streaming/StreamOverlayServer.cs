@@ -20,6 +20,8 @@ public sealed class StreamOverlayServer : IAsyncDisposable
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly TcpListener _listener;
+    /// <summary>Windows tries ::1 first for "localhost"; without this each connection waits for that to fail.</summary>
+    private TcpListener? _listenerV6;
     private readonly Func<object> _state;
     private readonly CancellationTokenSource _cts = new();
     private readonly List<SseClient> _clients = new();
@@ -48,7 +50,15 @@ public sealed class StreamOverlayServer : IAsyncDisposable
     public void Start()
     {
         _listener.Start();
-        _acceptLoop = Task.Run(() => AcceptLoopAsync(_cts.Token));
+        _acceptLoop = Task.Run(() => AcceptLoopAsync(_listener, _cts.Token));
+        try
+        {
+            var v6 = new TcpListener(IPAddress.IPv6Loopback, Port);
+            v6.Start();
+            _listenerV6 = v6;
+            _ = Task.Run(() => AcceptLoopAsync(v6, _cts.Token));
+        }
+        catch (SocketException) { } // no IPv6 on this PC: IPv4 is enough
         _keepAlive = Task.Run(() => KeepAliveLoopAsync(_cts.Token));
     }
 
@@ -76,12 +86,12 @@ public sealed class StreamOverlayServer : IAsyncDisposable
         foreach (var c in clients) c.Send($"event: {evt}\ndata: {json}\n\n");
     }
 
-    private async Task AcceptLoopAsync(CancellationToken ct)
+    private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
             TcpClient client;
-            try { client = await _listener.AcceptTcpClientAsync(ct); }
+            try { client = await listener.AcceptTcpClientAsync(ct); }
             catch (OperationCanceledException) { break; }
             catch (ObjectDisposedException) { break; }
             catch (SocketException) { continue; }
@@ -347,6 +357,7 @@ public sealed class StreamOverlayServer : IAsyncDisposable
     {
         _cts.Cancel();
         try { _listener.Stop(); } catch { }
+        try { _listenerV6?.Stop(); } catch { }
         SseClient[] clients;
         lock (_clients) { clients = _clients.ToArray(); _clients.Clear(); }
         foreach (var c in clients) c.Dispose();

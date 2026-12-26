@@ -90,7 +90,7 @@ public sealed class EdgeTtsClient
         {
             DateTimeOffset? date = null;
             if (ws.HttpStatusCode == HttpStatusCode.Forbidden && ws.HttpResponseHeaders is { } h &&
-                h.TryGetValue("Date", out var values) && DateTimeOffset.TryParse(values.FirstOrDefault(), out var d))
+                h.TryGetValue("Date", out var values) && DateTimeOffset.TryParse(values.FirstOrDefault(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d))
                 date = d;
             throw new EdgeTtsException($"Couldn't reach the voice service ({(int)ws.HttpStatusCode} {ex.Message})", ex) { ServerDate = date };
         }
@@ -140,7 +140,14 @@ public sealed class EdgeTtsClient
                 audio.Write(data, headerLength + 2, data.Length - headerLength - 2);
             }
         }
-        try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None).ConfigureAwait(false); } catch { }
+        // Say goodbye without waiting for the server's answer: the audio is complete, and a server that never
+        // answers must not hold up the voice queue.
+        try
+        {
+            using var bye = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", bye.Token).ConfigureAwait(false);
+        }
+        catch { }
         if (audio.Length == 0) throw new EdgeTtsException("The voice service sent no audio (check the voice name).");
         return audio.ToArray();
     }

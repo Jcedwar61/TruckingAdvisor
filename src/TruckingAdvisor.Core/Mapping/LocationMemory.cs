@@ -83,10 +83,9 @@ public sealed class LocationMemory
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             string json;
             lock (_sync) json = JsonSerializer.Serialize(this); // not while Learn is changing the cities
-            File.WriteAllText(path, json);
+            TruckingAdvisor.Shared.Diagnostics.AtomicFile.Write(path, json);
         }
         catch { /* best effort */ }
     }

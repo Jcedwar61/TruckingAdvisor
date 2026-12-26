@@ -57,12 +57,13 @@ public sealed class MapView : FrameworkElement
         ClipToBounds = true;
         Cursor = Cursors.Hand;
         Focusable = false;
+        IsVisibleChanged += (_, _) => { if (IsVisible) { OnSnapshot(); InvalidateVisual(); } };
     }
 
     private void OnSnapshot()
     {
         var s = Snapshot;
-        if (s is null) return;
+        if (s is null || !IsVisible) return; // hidden tab or HUD: catch up when it is shown
         if (s.RoadVersion != _roadVersion || s.Game != _game)
         {
             if (s.Game != _game) _hasView = false;    // another game: reframe

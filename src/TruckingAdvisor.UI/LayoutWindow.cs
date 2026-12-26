@@ -89,7 +89,7 @@ public sealed class LayoutWindow : Window
         buttons.Children.Add(Button("Apply", (_, _) => Save()));
         buttons.Children.Add(Button("OK", (_, _) => { Save(); DialogResult = true; }));
         form.Children.Add(buttons);
-        Content = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 860 };
+        Content = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Min(860, SystemParameters.WorkArea.Height - 60) };
     }
 
     private static IEnumerable<string> Ordered(IEnumerable<string> saved, IEnumerable<string> all) =>

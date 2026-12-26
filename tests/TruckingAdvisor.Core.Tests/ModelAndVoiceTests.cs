@@ -47,22 +47,22 @@ public class ModelAndVoiceTests
     public async Task RejectedModel_IsSkipped_AndRemembered()
     {
         var (client, fake, settings) = Make();
-        fake.Missing.Add("gpt-5-mini");
+        fake.Missing.Add("gpt-6.1-terra");
         var r1 = await client.CompleteAsync("sys", "hi", 80, CancellationToken.None);
-        Assert.Equal("Ten-four from gpt-4.1-mini.", r1!.Text);
-        Assert.Equal("gpt-4.1-mini", settings.ChatModel);
+        Assert.Equal("Ten-four from gpt-6-luna.", r1!.Text);
+        Assert.Equal("gpt-6-luna", settings.ChatModel);
         fake.ChatModelsTried.Clear();
         await client.CompleteAsync("sys", "hi again", 80, CancellationToken.None);
-        Assert.Equal(new[] { "gpt-4.1-mini" }, fake.ChatModelsTried);   // didn't retry the missing one
+        Assert.Equal(new[] { "gpt-6-luna" }, fake.ChatModelsTried);   // didn't retry the missing one
     }
 
     [Fact]
     public async Task ReasoningModel_ThatRepliesEmpty_FallsThroughToTheNext()
     {
         var (client, fake, _) = Make();
-        fake.EmptyReply.Add("gpt-5-mini");
+        fake.EmptyReply.Add("gpt-6.1-terra");
         var r = await client.CompleteAsync("sys", "hi", 80, CancellationToken.None);
-        Assert.Equal("Ten-four from gpt-4.1-mini.", r!.Text);
+        Assert.Equal("Ten-four from gpt-6-luna.", r!.Text);
     }
 
     [Fact]
@@ -80,12 +80,12 @@ public class ModelAndVoiceTests
     public async Task ModelList_FromTheAccount_PicksTheBestAvailable()
     {
         var (client, fake, settings) = Make(AiQuality.Best);
-        fake.Listed = new HashSet<string> { "gpt-4o", "gpt-4o-mini", "whisper-1", "tts-1", "gpt-4o-mini-realtime-preview" };
+        fake.Listed = new HashSet<string> { "gpt-6.1-terra", "gpt-6-luna", "whisper-1", "tts-1", "gpt-realtime" };
         await client.RefreshModelsAsync();
-        Assert.Equal("gpt-4o", settings.ChatModel);
+        Assert.Equal("gpt-6.1-terra", settings.ChatModel);
         Assert.Equal("whisper-1", settings.SpeechToTextModel);
         Assert.Equal("tts-1", settings.TextToSpeechModel);
-        Assert.Equal("gpt-4o-mini-realtime-preview", settings.RealtimeModel);
+        Assert.Equal("gpt-realtime", settings.RealtimeModel);
     }
 
     [Theory]

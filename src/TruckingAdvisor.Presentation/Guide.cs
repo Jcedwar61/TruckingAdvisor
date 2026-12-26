@@ -95,7 +95,7 @@ public static class Guide
                 "## 3. Take a job",
                 "• Everything is recorded: your score, pay, fines, route. The delivery banner shows the result for 20 seconds.",
                 "## 4. Optional: AI",
-                "• Without AI the truckers answer with short offline lines. For real conversations: Settings > Enable AI, add your OpenAI key and/or a DeepSeek key (stored encrypted for your Windows account), set spending limits.",
+                "• Without AI the truckers answer with short offline lines. For real conversations: Settings > Enable AI, then set up a free service under Free AI (Google Gemini is the best to start with), or add your own OpenAI or DeepSeek key (stored encrypted for your Windows account), set spending limits.",
                 "",
                 "The checklist on the dashboard ticks these off and hides itself when you're done. No game handy? Start the \"TruckingAdvisor (demo data)\" shortcut or More > Try Demo Data.",
             }),
@@ -164,7 +164,7 @@ public static class Guide
                 "• With AI on, the truckers hold real back-and-forth conversations: each reply builds on what the last driver said (stories, questions, friendly arguments, the road you're on). A busier Background radio activity means longer, more frequent conversations.",
                 "• Sometimes another driver chimes in after a trucker answers you. Press push-to-talk any time to cut in; whoever spoke last answers you.",
                 "• Radio language: R-rated by default (uncensored: heavy swearing, raunchy and dark humour; only slurs/hate and anything involving minors are off limits) or TV-friendly (clean). Settings > Radio language, or bind \"Radio language\" in More > Controls to flip it from your wheel.",
-                "• Two AIs: add a DeepSeek key (optional) and DeepSeek writes the truckers' conversations while OpenAI answers you. Each covers for the other. The best model for each job is picked for you.",
+                "• Several AIs: free AI services answer first if you set them up, and cover for each other. Of the paid ones, DeepSeek (optional) writes the truckers' conversations while OpenAI answers you. The best model for each job is picked for you.",
             }),
 
             new GuideTopic("Voice commands", "Hands-free app control", voice),
@@ -221,7 +221,9 @@ public static class Guide
             new GuideTopic("Settings, AI & cost", "AI on/off, voices, devices, spending", new[]
             {
                 "• Everything except AI conversations works offline with no account.",
-                "• AI uses your own OpenAI and/or DeepSeek key, stored encrypted for your Windows account (never in a plain file). Daily request and spending limits stop it before it costs more than you allow.",
+                "• Free AI (Settings > Free AI): Google Gemini, Groq, Cloudflare, NVIDIA, Z.ai, Cohere, SambaNova and OpenRouter each give you a free key on their website; Ollama and LM Studio run on your own PC with no key. Set up two or three: when one's free allowance runs out, the next one answers. Free AI is used first; untick Use free AI first to prefer your paid keys.",
+                "• Free services have limits of their own and can be slow or busy. They may also keep or train on what you send, so don't say anything private on the CB (Ollama and LM Studio keep everything on this PC).",
+                "• Paid AI uses your own OpenAI and/or DeepSeek key, stored encrypted for your Windows account (never in a plain file). Daily request and spending limits stop it before it costs more than you allow.",
                 "• No model names to choose: pick AI quality (Economy, Balanced, Best) and TruckingAdvisor uses the best built-in model your key can use, switching automatically if OpenAI retires one.",
                 "• Voices: the on-device voices are free and offline once downloaded (Kokoro is the most natural, one voice per character; Supertonic is smaller and faster). Free Microsoft neural voices, Windows voices or OpenAI voices with your key also work. Settings > Test voices plays a sample of each.",
                 "• ElevenLabs voices (the most lifelike): save your ElevenLabs key in Settings > ElevenLabs and pick ElevenLabs voices. Everyone gets their own voice from your ElevenLabs account, matched by gender and accent, and keeps it (Reassign voices starts over). Lines use your ElevenLabs credits; when they run out, or ElevenLabs can't be reached, the free voices speak instead.",

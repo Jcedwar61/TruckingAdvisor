@@ -61,7 +61,7 @@ public static class PdfReportWriter
         {
             string route = $"{t.Origin} -> {t.Destination}";
             lines.Add(new(string.Create(inv,
-                $"{t.StartedAt:yyyy-MM-dd}  {Fit(t.Cargo, 20),-20}  {Fit(route, 34),-34}  {Units.Dist(t.DistanceMiles),5:F0}  {(t.AverageMpg > 0 ? Units.Economy(t.AverageMpg).ToString("F1", inv) : "--"),5}  {t.ScoreBreakdown.FinalScore,5}  {t.State}"), false, 9));
+                $"{t.StartedAt.LocalDateTime:yyyy-MM-dd}  {Fit(t.Cargo, 20),-20}  {Fit(route, 34),-34}  {Units.Dist(t.DistanceMiles),5:F0}  {(t.AverageMpg > 0 ? Units.Economy(t.AverageMpg).ToString("F1", inv) : "--"),5}  {t.ScoreBreakdown.FinalScore,5}  {t.State}"), false, 9));
         }
         return Write(lines, monospaceSmall: true);
     }

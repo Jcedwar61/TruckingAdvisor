@@ -85,7 +85,7 @@ public sealed partial class MainDashboardViewModel
             string summary = roads.IsEmpty
                 ? $"{game}: no roads recorded yet. Drive and the map draws itself."
                 : $"{game}: {Units.DistText(roads.KnownRoadMiles)} of road driven, {cities.Count} cities learned";
-            if (!world.IsDemo) UpdateRealLayer(world); else { _realRoads = null; _realTowns = null; }
+            if (!world.IsDemo) UpdateRealLayer(world); else { _realRoads = null; _realTowns = null; _realFor = null; }
             if (_realRoads is not null) summary += $" · real highways and towns shown faintly ({world.Calibration.Quality} match)";
             else if (!world.IsDemo && cities.Count < 2) summary += " · real highways and towns appear after deliveries in 2 cities";
             _map = new MapSnapshot(world.Key, _mapRoads, _mapRoadVersion, cities, truck, s.WorldX, s.WorldZ, s.HeadingDegrees, dest, summary,

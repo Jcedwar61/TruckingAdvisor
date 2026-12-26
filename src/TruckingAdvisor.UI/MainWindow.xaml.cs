@@ -35,7 +35,7 @@ public partial class MainWindow : Window
     private readonly OpenAiClientService _openAi;
     private readonly DeepSeekClient _deepSeek;
     private readonly ElevenLabsClient _elevenLabs;   // ElevenLabs voices (optional, the player's own key)
-    private readonly LlmRouter _llm;   // picks OpenAI or DeepSeek per job (quick replies vs conversations)
+    private readonly LlmRouter _llm;   // picks the AI per job (quick replies vs conversations): free services, OpenAI, DeepSeek
     private readonly TruckingAdvisorDatabase _db;
     private readonly VirtualCompanyProfile _company;
     private readonly WindowsAudioSink _sink = new();
@@ -85,8 +85,8 @@ public partial class MainWindow : Window
         _openAi = new OpenAiClientService(_aiSettings, new AiUsageTracker(AiUsageTracker.DefaultPath));
         _deepSeek = new DeepSeekClient(_aiSettings, _openAi.Usage);
         _elevenLabs = new ElevenLabsClient(_aiSettings, _openAi.Usage, voiceMapPath: ElevenLabsClient.DefaultMapPath);
-        _llm = new LlmRouter(_openAi, _deepSeek, _aiSettings);
-        _db = new TruckingAdvisorDatabase();
+        _llm = new LlmRouter(_openAi, _deepSeek, _aiSettings, FreeAiClient.CreateAll(_aiSettings, _openAi.Usage));
+        _db = new TruckingAdvisorDatabase(replayFile is null ? null : ReplayDatabase());
         _company = _db.LoadCompany();
         var career = _db.LoadCareer();
         var roster = _db.MergeWithSaved(PersonalityCatalog.CreateDefaultRoster());
@@ -237,13 +237,23 @@ public partial class MainWindow : Window
         StartUpdateChecks();
     }
 
+    /// <summary>A throw-away copy of the player's data: a replayed session must not add trips to the real career.</summary>
+    private static string ReplayDatabase()
+    {
+        string copy = Path.Combine(Path.GetTempPath(), "TruckingAdvisor-replay.db");
+        foreach (var f in new[] { copy, copy + "-wal", copy + "-shm" }) File.Delete(f);
+        if (File.Exists(TruckingAdvisorDatabase.DefaultPath)) File.Copy(TruckingAdvisorDatabase.DefaultPath, copy);
+        return copy;
+    }
+
     private void ShowWelcomeIfFirstRun()
     {
         if (_aiSettings.WelcomeShown) return;
         _aiSettings.WelcomeShown = true;
         var dlg = new WelcomeWindow(_aiSettings, _company) { Owner = this };
         dlg.ShowDialog();
-        try { _aiSettings.Save(); _db.SaveCompany(_company); } catch { }
+        try { _aiSettings.Save(); } catch { }
+        _viewModel.SaveCompany();
         if (dlg.OpenAiSettings) BtnAiSettings_Click(this, new RoutedEventArgs());
     }
 
@@ -292,6 +302,12 @@ public partial class MainWindow : Window
             await Task.Delay(600);
             if (stream.Content is FrameworkElement sw) SaveElementPng(sw, stream.Background, Path.Combine(dir, "stream.png"));
             stream.Close();
+            var settings = new AiSettingsWindow(_aiSettings, _openAi, _llm, _company, null, null, _elevenLabs) { Owner = this, ShowActivated = false };
+            settings.Show();
+            await Task.Delay(600);
+            // The whole form, not just the part that fits on the screen.
+            if (settings.Content is System.Windows.Controls.ScrollViewer { Content: FrameworkElement form }) SaveElementPng(form, settings.Background, Path.Combine(dir, "settings.png"));
+            settings.Close();
             GuideWindow.ShowGuide(this, _bindings, "CB radio");
             await Task.Delay(600);
             var guide = OwnedWindows.OfType<GuideWindow>().FirstOrDefault();
@@ -518,7 +534,7 @@ public partial class MainWindow : Window
 
     private async Task EndTransmitAsync()
     {
-        if (_mic.IsRecording)
+        if (_mic.HasRecording)
         {
             byte[] wav = await _mic.StopAsync();
             await _cbRadio.EndPushToTalkWithAudioAsync(wav);
@@ -796,8 +812,9 @@ public partial class MainWindow : Window
     /// <summary>Settings > Test voices: a trucker, dispatch and the co-driver, each through the real audio path.</summary>
     private async Task<string> TestVoicesAsync(VoiceEngine engine)
     {
-        var before = _sink.Engine;
         _sink.Engine = engine;
+        if (engine is VoiceEngine.Local or VoiceEngine.LocalKokoro)
+            _localVoice.Kind = engine == VoiceEngine.LocalKokoro ? LocalVoiceModelKind.Kokoro : LocalVoiceModelKind.Supertonic;
         var lines = new (string Who, AudioItem Item, float Volume)[]
         {
             ("Big Red (CB)", new AudioItem("Breaker one-nine, this is Big Red. I hear you loud and clear, driver.", AudioPriority.Normal, "cb", ApplyCbEffects: true,
@@ -823,7 +840,14 @@ public partial class MainWindow : Window
                 }
             }
         }
-        finally { _sink.Engine = before; }
+        finally
+        {
+            // Back to the saved choice, which may have changed (Save pressed) while the test was playing.
+            _sink.Engine = _aiSettings.VoiceEngine;
+            _localVoice.Kind = _aiSettings.VoiceEngine == VoiceEngine.LocalKokoro ? LocalVoiceModelKind.Kokoro : LocalVoiceModelKind.Supertonic;
+        }
+        if (engine is VoiceEngine.Local or VoiceEngine.LocalKokoro && !results.Any(r => r.Contains("On-device voice")))
+            results.Add("(That on-device voice isn't downloaded yet; it downloads when you press Save. Another free voice spoke instead.)");
         if (engine == VoiceEngine.OpenAI && results.Any(r => r.Contains("OpenAI voice")) == false)
             results.Add("(OpenAI voices need AI on and a saved key; the free voice spoke instead.)");
         if (engine == VoiceEngine.ElevenLabs && results.Any(r => r.Contains("ElevenLabs voice")) == false)
@@ -855,7 +879,7 @@ public partial class MainWindow : Window
         var dlg = new AiSettingsWindow(_aiSettings, _openAi, _llm, _company, TestVoicesAsync, TestMicrophoneAsync, _elevenLabs) { Owner = this };
         if (dlg.ShowDialog() == true)
         {
-            _db.SaveCompany(_company);
+            _viewModel.SaveCompany();
             ApplyAudioSettings();
             _viewModel.RefreshUnits();
             _openAi.ApplyResolvedModels();
@@ -999,12 +1023,12 @@ public partial class MainWindow : Window
     }
 
     private void BtnExportCsv_Click(object sender, RoutedEventArgs e) =>
-        SaveExport("trips.csv", "CSV files|*.csv", TruckingAdvisorDatabase.ExportDeliveryReportCsv(_viewModel.TripHistory));
+        SaveExport("trips.csv", "CSV files|*.csv", TruckingAdvisorDatabase.ExportDeliveryReportCsv(_viewModel.TripsForExport()));
 
     private void BtnExportJson_Click(object sender, RoutedEventArgs e)
     {
         if (LstTrips.SelectedItem is DeliveryTripRecord t)
-            SaveExport($"trip-{t.StartedAt:yyyyMMdd-HHmm}.json", "JSON files|*.json", TruckingAdvisorDatabase.ExportDeliveryReportJson(t));
+            SaveExport($"trip-{t.StartedAt.LocalDateTime:yyyyMMdd-HHmm}.json", "JSON files|*.json", TruckingAdvisorDatabase.ExportDeliveryReportJson(t));
     }
 
     private void BtnCopyReport_Click(object sender, RoutedEventArgs e)
@@ -1061,13 +1085,13 @@ public partial class MainWindow : Window
     private void BtnExportPdf_Click(object sender, RoutedEventArgs e)
     {
         if (LstTrips.SelectedItem is DeliveryTripRecord t)
-            SaveBytes($"delivery-report-{t.StartedAt:yyyyMMdd-HHmm}.pdf", "PDF files|*.pdf", PdfReportWriter.DeliveryReport(t));
+            SaveBytes($"delivery-report-{t.StartedAt.LocalDateTime:yyyyMMdd-HHmm}.pdf", "PDF files|*.pdf", PdfReportWriter.DeliveryReport(t));
         else MessageBox.Show(this, "Select a trip first.", "Export", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void BtnExportAllPdf_Click(object sender, RoutedEventArgs e) =>
         SaveBytes("trip-history.pdf", "PDF files|*.pdf",
-            PdfReportWriter.TripHistory(_viewModel.AllTrips, _company.DisplayHandle, _company.CompanyName));
+            PdfReportWriter.TripHistory(_viewModel.TripsForExport(), _company.DisplayHandle, _company.CompanyName));
 
     /// <summary>Renders a report card for the selected trip to a PNG you can post on Discord etc.</summary>
     private void BtnExportPng_Click(object sender, RoutedEventArgs e)
@@ -1077,7 +1101,7 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "Select a trip first.", "Export", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        SaveBytes($"delivery-{t.StartedAt:yyyyMMdd-HHmm}.png", "PNG images|*.png", ReportCard.RenderPng(t, _company.DisplayHandle));
+        SaveBytes($"delivery-{t.StartedAt.LocalDateTime:yyyyMMdd-HHmm}.png", "PNG images|*.png", ReportCard.RenderPng(t, _company.DisplayHandle));
     }
 
     private void SaveBytes(string fileName, string filter, byte[] content)
@@ -1143,10 +1167,10 @@ public partial class MainWindow : Window
         try { Task.Run(() => _streamHub.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(4)); } catch { }
         _controllers?.Dispose();
         _mic.Dispose();
-        _whisper.Dispose();
         // Stop telemetry before the view model saves the map memories, so nothing is learned mid-save.
         _telemetry.Dispose();
         _viewModel.Dispose();
+        _whisper.Dispose(); // after the saves above: it may wait for a clip that is still being recognized
         _audio.Dispose();
         _channelBar?.Close();
         _overlay?.Close();

@@ -124,6 +124,7 @@ public sealed class ControlsWindow : Window
     {
         if (_waiting is not null) _waiting.Content = "Add";
         _waiting = button;
+        System.Windows.Input.Keyboard.ClearFocus(); // or binding Enter or Space would also press this button again
         button.Content = "Press...";
         _status.Text = $"Press a key or a wheel / button-box button for \"{action.Label}\" (Esc cancels).";
         _input.CaptureNext(input => Dispatcher.BeginInvoke(() => FinishCapture(action, button, input)));

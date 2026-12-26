@@ -184,6 +184,7 @@ public sealed class StreamWindow : Window
         var tripleRow = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         tripleRow.Children.Add(MakeButton("Add the triple-screen set to SimHub", async (_, _) =>
         {
+            await ApplyAsync(); // first, so the plugin gets the port that is in the box now
             if (_simHubAuto.IsChecked == true) await InstallSimHubPluginAsync(quietIfCurrent: true);
             await AddToSimHubAsync(SimHubDashboard.Triple);
         }));

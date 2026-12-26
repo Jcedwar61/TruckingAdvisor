@@ -23,9 +23,11 @@ public static class AiModelCatalog
 {
     public static IReadOnlyList<string> Chat(AiQuality quality) => quality switch
     {
-        AiQuality.Economy => new[] { "gpt-4.1-mini", "gpt-4o-mini", "gpt-5-nano", "gpt-4.1-nano" },
-        AiQuality.Best => new[] { "gpt-5", "gpt-4.1", "gpt-4o", "gpt-5-mini", "gpt-4.1-mini", "gpt-4o-mini" },
-        _ => new[] { "gpt-5-mini", "gpt-4.1-mini", "gpt-4o-mini", "gpt-4.1" }
+        // Checked 2026-12-26: OpenAI shut down gpt-5 / -mini / -nano on 2026-12-11 and ends gpt-4.1 and gpt-4o on
+        // 2027-01-14. The two old minis stay last for OpenAI-compatible servers that only know those names.
+        AiQuality.Economy => new[] { "gpt-6-luna", "gpt-5.6-luna", "gpt-5.4-nano", "gpt-4.1-mini", "gpt-4o-mini" },
+        AiQuality.Best => new[] { "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-5.4", "gpt-6-luna", "gpt-4.1-mini", "gpt-4o-mini" },
+        _ => new[] { "gpt-6.1-terra", "gpt-6-luna", "gpt-5.4-mini", "gpt-4.1-mini", "gpt-4o-mini" }
     };
 
     /// <summary>
@@ -33,12 +35,12 @@ public static class AiModelCatalog
     /// writer leads (full-size before mini/nano, reasoning-heavy last). Newer models the key can use are added
     /// ahead of these automatically (see <see cref="Discover"/>).
     /// </summary>
-    public static readonly IReadOnlyList<string> Conversation = new[] { "gpt-4.1", "gpt-5", "gpt-4o", "gpt-5-mini", "gpt-4.1-mini", "gpt-4o-mini" };
+    public static readonly IReadOnlyList<string> Conversation = new[] { "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-5.4", "gpt-6-luna", "gpt-4.1-mini", "gpt-4o-mini" };
 
     /// <summary>DeepSeek, quickest first (replies to the player).</summary>
-    public static readonly IReadOnlyList<string> DeepSeekReply = new[] { "deepseek-chat", "deepseek-reasoner" };
-    /// <summary>DeepSeek, best writer first (conversations); the reasoner thinks too long for radio chatter.</summary>
-    public static readonly IReadOnlyList<string> DeepSeekConversation = new[] { "deepseek-chat", "deepseek-reasoner" };
+    public static readonly IReadOnlyList<string> DeepSeekReply = new[] { "deepseek-flash", "deepseek-v4-pro" };
+    /// <summary>DeepSeek, best writer first (conversations). deepseek-chat / -reasoner were retired 2026-07-24.</summary>
+    public static readonly IReadOnlyList<string> DeepSeekConversation = new[] { "deepseek-v4-pro", "deepseek-flash" };
 
     /// <summary>
     /// Most a discovered (not built-in) model may cost per 1M output tokens, by the estimates below: a bit above the
@@ -48,7 +50,8 @@ public static class AiModelCatalog
 
     private static readonly string[] NotChat =
         { "tts", "audio", "realtime", "transcribe", "whisper", "image", "dall-e", "embedding", "moderation", "search",
-          "computer-use", "codex", "instruct", "davinci", "babbage", "sora", "vision", "deep-research", "oss" };
+          "computer-use", "codex", "instruct", "davinci", "babbage", "sora", "vision", "deep-research", "oss",
+          "-healthcare", "-law", "-cyber", "rosalind" };   // specialised variants, most of them not on the chat endpoint
 
     /// <summary>
     /// Models the account lists that aren't on the built-in list (newer releases), best first for the job:
@@ -62,6 +65,7 @@ public static class AiModelCatalog
                         && !NotChat.Any(x => m.Id.Contains(x, StringComparison.OrdinalIgnoreCase))
                         && !System.Text.RegularExpressions.Regex.IsMatch(m.Id, @"-\d{4}-\d{2}-\d{2}$")   // dated snapshots
                         && !m.Id.StartsWith("gpt-3", StringComparison.OrdinalIgnoreCase)
+                        && !m.Id.StartsWith("gpt-4", StringComparison.OrdinalIgnoreCase)   // being retired: never "newer"
                         // OpenAI's "-pro" models cost many times more and answer far too slowly for the radio.
                         && !(family == "gpt-" && m.Id.Contains("-pro", StringComparison.OrdinalIgnoreCase))
                         // Never jump to a model that costs far more than the built-in ones (premium tiers, or a new
@@ -86,20 +90,57 @@ public static class AiModelCatalog
     }
 
     /// <summary>Speech to text, best first.</summary>
-    public static readonly IReadOnlyList<string> Transcription = new[] { "gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1" };
+    public static readonly IReadOnlyList<string> Transcription = new[] { "gpt-4o-mini-transcribe", "gpt-transcribe", "gpt-4o-transcribe", "whisper-1" };
 
-    /// <summary>Text to speech (only used when the player picks OpenAI voices).</summary>
+    /// <summary>
+    /// Text to speech (only used when the player picks OpenAI voices). OpenAI ends both on 2027-01-06 and has no
+    /// replacement on this endpoint, so after that the free voices speak (see OpenAiClientService.SpeechEnded).
+    /// </summary>
     public static readonly IReadOnlyList<string> Speech = new[] { "gpt-4o-mini-tts", "tts-1" };
 
     /// <summary>Realtime speech-to-speech (optional voice mode).</summary>
-    public static readonly IReadOnlyList<string> Realtime = new[] { "gpt-realtime-mini", "gpt-realtime", "gpt-4o-mini-realtime-preview" };
+    public static readonly IReadOnlyList<string> Realtime = new[] { "gpt-realtime-2.1-mini", "gpt-realtime-mini", "gpt-realtime-2.1", "gpt-realtime" };
 
     /// <summary>Voices every OpenAI speech model has (older models lack the newer ones).</summary>
     public static readonly IReadOnlySet<string> ClassicVoices = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         { "alloy", "echo", "fable", "onyx", "nova", "shimmer" };
 
-    /// <summary>Reasoning models (gpt-5 family) think before answering: keep it minimal for snappy radio replies.</summary>
-    public static bool IsReasoningModel(string model) => model.StartsWith("gpt-5", StringComparison.OrdinalIgnoreCase) ||
+    private static readonly HashSet<string> SpeechVoices = new(StringComparer.OrdinalIgnoreCase)
+        { "alloy", "ash", "ballad", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer", "verse", "marin", "cedar" };
+
+    /// <summary>The OpenAI voice for a character's voice id. Some characters have ids only the on-device voices know.</summary>
+    public static string OpenAiVoice(string? voiceId) => (voiceId ?? "").Trim().ToLowerInvariant() switch
+    {
+        "jenny" => "shimmer",
+        "sonia" => "ballad",
+        "liam" => "echo",
+        var v => SpeechVoices.Contains(v) ? v : "onyx"
+    };
+
+    /// <summary>The same for the Realtime API, which lacks fable, nova and onyx.</summary>
+    public static string RealtimeVoice(string? voiceId) => OpenAiVoice(voiceId) switch
+    {
+        "onyx" => "cedar",
+        "nova" => "marin",
+        "fable" => "ballad",
+        var v => v
+    };
+
+    /// <summary>
+    /// How hard a reasoning model should think: as little as it accepts for a reply someone is waiting for, "low" for
+    /// conversations written ahead. gpt-5 takes "minimal"; later models take "none", except sol and astra ("low").
+    /// </summary>
+    public static string ReasoningEffort(string model, LlmJobKind job)
+    {
+        if (job == LlmJobKind.Conversation) return "low";
+        string m = model.ToLowerInvariant();
+        if (m == "gpt-5" || m.StartsWith("gpt-5-")) return "minimal";
+        return m.Contains("sol") || m.Contains("astra") || m.StartsWith('o') ? "low" : "none";
+    }
+
+    /// <summary>Reasoning models (gpt-5 and later) think before answering: keep it minimal for snappy radio replies.</summary>
+    public static bool IsReasoningModel(string model) =>
+                                                        System.Text.RegularExpressions.Regex.IsMatch(model, @"^gpt-([5-9]|\d\d)", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ||
                                                         model.StartsWith("o", StringComparison.OrdinalIgnoreCase) && model.Length > 1 && char.IsDigit(model[1]);
 
     // ---- Built-in price estimates (USD), used for the daily spend limit when the player hasn't entered prices ----

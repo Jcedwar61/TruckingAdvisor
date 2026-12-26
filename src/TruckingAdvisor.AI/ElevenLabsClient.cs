@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using TruckingAdvisor.Shared.Diagnostics;
+using TruckingAdvisor.Shared.Enums;
 using TruckingAdvisor.Shared.Interfaces;
 
 namespace TruckingAdvisor.AI;
@@ -74,11 +75,27 @@ public sealed class ElevenLabsClient
 
     // ---- Speaking ----
 
+    /// <summary>Safety alerts and urgent calls don't wait longer than this for ElevenLabs; a free voice speaks instead.</summary>
+    public TimeSpan UrgentTimeout { get; set; } = TimeSpan.FromSeconds(3);
+
     /// <summary>
     /// MP3 for one line in this character's voice, or null (no key, paused after an error, every model/voice
     /// rejected); the caller then uses a free voice. <paramref name="item"/>.Speaker keeps characters apart.
     /// </summary>
     public async Task<byte[]?> SynthesizeAsync(AudioItem item, string defaultNeuralVoice, CancellationToken ct)
+    {
+        if (item.Priority < AudioPriority.High) return await SynthesizeCoreAsync(item, defaultNeuralVoice, ct);
+        using var urgent = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        urgent.CancelAfter(UrgentTimeout);
+        try { return await SynthesizeCoreAsync(item, defaultNeuralVoice, urgent.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            Fail("ElevenLabs was too slow for an urgent call; a free voice said it.", TimeSpan.FromSeconds(10));
+            return null;
+        }
+    }
+
+    private async Task<byte[]?> SynthesizeCoreAsync(AudioItem item, string defaultNeuralVoice, CancellationToken ct)
     {
         string? key = _key();
         if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(item.Text)) return null;
@@ -120,7 +137,7 @@ public sealed class ElevenLabsClient
             {
                 AppLog.Warn($"ElevenLabs unreachable: {ex.GetType().Name}: {ex.Message}");
                 Fail(ex is TaskCanceledException ? "ElevenLabs didn't answer in time; free voices are speaking for now."
-                    : "Can't reach ElevenLabs (no internet?); free voices are speaking for now.", TimeSpan.FromMinutes(1));
+                    : "Can't reach ElevenLabs (no internet?); free voices are speaking for now.", TimeSpan.FromMinutes(1), notify: true);
                 return null;
             }
             using (resp)
@@ -136,6 +153,8 @@ public sealed class ElevenLabsClient
                 }
                 var (status, message) = await ErrorOf(resp, ct);
                 string all = $"{status} {message}".ToLowerInvariant();
+                // "voice X is not fine-tuned for this model" names both: it's this voice, not the model, that's no good.
+                bool aboutVoice = (all.Contains("voice") || all.Contains("library")) && !status.StartsWith("model", StringComparison.OrdinalIgnoreCase);
                 switch ((int)resp.StatusCode)
                 {
                     case 401 when all.Contains("quota") || all.Contains("credits"):
@@ -151,13 +170,13 @@ public sealed class ElevenLabsClient
                         Fail("ElevenLabs rejected the key. Check it in Settings > ElevenLabs; free voices are speaking.", TimeSpan.Zero, notify: true);
                         return null;
                     case 429:
-                        Fail("ElevenLabs is busy (too many requests); free voices are speaking for a moment.", TimeSpan.FromSeconds(20));
+                        Fail("ElevenLabs is busy (too many requests); free voices are speaking for a moment.", TimeSpan.FromSeconds(20), notify: true);
                         return null;
-                    case 400 or 404 or 422 when all.Contains("model"):
+                    case 400 or 404 or 422 when all.Contains("model") && !aboutVoice:
                         lock (_lock) _badModels.Add(model);
                         AppLog.Warn($"ElevenLabs model {model} rejected: {message}");
                         continue;                                                   // next model, same line
-                    case 400 or 402 or 403 or 404 or 422 when all.Contains("voice") || all.Contains("library"):
+                    case 400 or 402 or 403 or 404 or 422 when aboutVoice:
                         ForgetVoice(voiceId);
                         AppLog.Warn($"ElevenLabs voice {voiceId} can't be used: {message}");
                         continue;                                                   // another voice for this character
@@ -258,8 +277,8 @@ public sealed class ElevenLabsClient
     }
 
     /// <summary>
-    /// The best voice for a character: right gender, then right accent, then premade (works on every plan), then the
-    /// least used so far, then a stable choice by name, so the same account always gives the same cast.
+    /// The best voice for a character: right gender, then right accent, then the least used so far (nobody shares
+    /// while there are enough), then premade (works on every plan), then a stable choice by name, so the same account always gives the same cast.
     /// </summary>
     public static ElevenVoice Pick(IReadOnlyList<ElevenVoice> voices, bool female, string accent, string character, IEnumerable<string> taken)
     {
@@ -269,8 +288,8 @@ public sealed class ElevenLabsClient
         return voices
             .OrderByDescending(v => v.Gender.Equals(want, StringComparison.OrdinalIgnoreCase) ? 2 : v.Gender.Length == 0 ? 1 : 0)
             .ThenByDescending(v => v.Accent.Contains(accent, StringComparison.OrdinalIgnoreCase) ? 1 : 0)
-            .ThenByDescending(v => v.Category.Equals("premade", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
             .ThenBy(v => counts.TryGetValue(v.Id, out var n) ? n : 0)
+            .ThenByDescending(v => v.Category.Equals("premade", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
             .ThenBy(v => (StableHash(v.Id) + h) % 9973)
             .First();
     }
@@ -295,6 +314,7 @@ public sealed class ElevenLabsClient
         {
             _map = new(StringComparer.OrdinalIgnoreCase);
             _badVoices.Clear();
+            _badModels.Clear();
             _voices = null;
             SaveMap(_map);
         }
@@ -357,7 +377,7 @@ public sealed class ElevenLabsClient
     {
         string? key = _key();
         if (string.IsNullOrWhiteSpace(key)) return (null, "No ElevenLabs key saved.");
-        lock (_lock) { _keyWhenRejected = null; _pausedUntil = DateTime.MinValue; LastError = null; _voices = null; }
+        lock (_lock) { _keyWhenRejected = null; _pausedUntil = DateTime.MinValue; LastError = null; _voices = null; _badModels.Clear(); _badVoices.Clear(); }
         var voices = await VoicesAsync(key, ct);
         if (voices is null) return (null, LastError ?? "Couldn't reach ElevenLabs.");
         long used = 0, limit = 0;

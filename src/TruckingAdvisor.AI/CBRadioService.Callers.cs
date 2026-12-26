@@ -316,7 +316,7 @@ public sealed partial class CBRadioService
             default:
             {
                 var partner = PickPartner(request.Text);
-                ActivePartner = partner;
+                SetActivePartner(partner);
                 string prompt = TruckerPrompt(partner, snapshot, channel);
                 string reply = Usable(await TryGenerateForCallerAsync(prompt, userPrompt, ct, MaxTokensForMode()))
                     ?? (request.Source == CallerSource.PlayerFallback
@@ -358,9 +358,11 @@ public sealed partial class CBRadioService
         "no lists, no emojis, no stage directions. Use only the numbers below; if something isn't listed, say you don't have it.\n" +
         $"{TruckerConversation.RatingRule(_settings.Rating)}\n" +
         $"Driver's truck right now: {System.Text.Json.JsonSerializer.Serialize(ContextBuilder.BuildTelemetryContext(_company, snapshot))}\n" +
+        // Zeros from a game that isn't running aren't "no wear".
+        (!snapshot.IsLive && !snapshot.IsDemoData ? "Wear: not known (no game connection)." :
         $"Wear (percent): engine {snapshot.DamageEngine * 100:F0}, transmission {snapshot.DamageTransmission * 100:F0}, " +
         $"tires {snapshot.DamageWheels * 100:F0}, chassis {snapshot.DamageChassis * 100:F0}, cabin {snapshot.DamageCabin * 100:F0}, " +
-        $"trailer {snapshot.DamageTrailer * 100:F0}, cargo {snapshot.DamageCargo * 100:F0}.";
+        $"trailer {snapshot.DamageTrailer * 100:F0}, cargo {snapshot.DamageCargo * 100:F0}.");
 
     /// <summary>A model reply fit to go on air, or null (empty, far too long, or containing a blocked word).</summary>
     private string? Usable(string? reply)

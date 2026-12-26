@@ -139,6 +139,7 @@ public sealed partial class MainDashboardViewModel
 
     private void SaveMapMemories()
     {
+        if (IsReplay) return; // someone else's drive, or an old one: not to be learned
         List<GameWorld> worlds;
         lock (_worldLock) worlds = _worlds.Values.ToList();
         foreach (var w in worlds)
@@ -156,8 +157,42 @@ public sealed partial class MainDashboardViewModel
     public IReadOnlyList<double> IncidentTrend { get; private set; } = Array.Empty<double>();
     public IReadOnlyList<double> MilesTrend { get; private set; } = Array.Empty<double>();
 
-    /// <summary>All recorded trips (thread-safe copy) for exports.</summary>
+    /// <summary>The recent trips the charts and insights use (thread-safe copy).</summary>
     public IReadOnlyList<DeliveryTripRecord> AllTrips { get { lock (_tripsLock) return _allTrips.ToList(); } }
+
+    /// <summary>Every recorded trip, not just the recent ones on screen (demo mode: the sample trips).</summary>
+    public IReadOnlyList<DeliveryTripRecord> TripsForExport()
+    {
+        IReadOnlyList<DeliveryTripRecord>? all = null;
+        if (!_demoHistoryShown) SafeDb(db => all = db.LoadTrips(int.MaxValue));
+        return all ?? AllTrips;
+    }
+
+    /// <summary>Saves the player's company details. With demo history on screen, only what the player can edit is saved.</summary>
+    public void SaveCompany() => SafeDb(db =>
+    {
+        if (!_demoHistoryShown) { db.SaveCompany(Company); return; }
+        var real = db.LoadCompany();
+        CopyEditable(Company, real);
+        db.SaveCompany(real);
+    });
+
+    private static void CopyEditable(VirtualCompanyProfile from, VirtualCompanyProfile to)
+    {
+        to.CompanyName = from.CompanyName;
+        to.DispatcherName = from.DispatcherName;
+        to.Headquarters = from.Headquarters;
+        to.Motto = from.Motto;
+        to.PrimaryColorHex = from.PrimaryColorHex;
+        to.SecondaryColorHex = from.SecondaryColorHex;
+        to.PlayerHandle = from.PlayerHandle;
+        to.PreferredTruck = from.PreferredTruck;
+    }
+
+    private static void CopyAll<T>(T from, T to)
+    {
+        foreach (var p in typeof(T).GetProperties().Where(p => p.CanRead && p.SetMethod is { IsPublic: true })) p.SetValue(to, p.GetValue(from));
+    }
 
     private void RefreshTrends()
     {
@@ -289,6 +324,8 @@ public sealed partial class MainDashboardViewModel
     }
 
     private bool _demoSeeded;
+    /// <summary>True while the made-up demo deliveries are counted in <see cref="Company"/> and <see cref="Career"/>.</summary>
+    private volatile bool _demoHistoryShown;
 
     /// <summary>
     /// Demo mode has no game behind it, so career, statistics and trips would all open empty. Fill them
@@ -301,6 +338,7 @@ public sealed partial class MainDashboardViewModel
         _demoSeeded = true;
         if (_db is null || TripHistory.Count > 0) return;
         var trips = DemoHistory.BuildTrips(DateTimeOffset.UtcNow);
+        _demoHistoryShown = true;
         DemoHistory.Apply(trips, Company, Career);
         lock (_tripsLock) _allTrips.AddRange(trips);
         // This runs on the telemetry thread, but TripHistory feeds a ListBox: adding to it from here
@@ -309,6 +347,27 @@ public sealed partial class MainDashboardViewModel
         _postToUi(() =>
         {
             foreach (var t in ordered) TripHistory.Add(t);
+            RefreshCareerViews(ComputeInsights());
+        });
+    }
+
+    /// <summary>The real game took over from the demo: back to the player's own numbers before anything is recorded.</summary>
+    private void RemoveDemoHistory()
+    {
+        if (!_demoHistoryShown) return;
+        SafeDb(db =>
+        {
+            var company = db.LoadCompany();
+            CopyEditable(Company, company);
+            CopyAll(company, Company);
+            CopyAll(db.LoadCareer(), Career);
+            _demoHistoryShown = false;
+        });
+        if (_demoHistoryShown) return;
+        lock (_tripsLock) _allTrips.Clear(); // it was empty before the demo trips
+        _postToUi(() =>
+        {
+            TripHistory.Clear();
             RefreshCareerViews(ComputeInsights());
         });
     }
@@ -424,7 +483,7 @@ public sealed partial class MainDashboardViewModel
     public void ConfirmHandle(string handle)
     {
         Company.PlayerHandle = handle.Trim();
-        SafeDb(db => db.SaveCompany(Company));
+        SaveCompany();
         Raise(nameof(CompanySummary));
         ShowNotice($"CB handle saved: {Company.PlayerHandle}");
     }

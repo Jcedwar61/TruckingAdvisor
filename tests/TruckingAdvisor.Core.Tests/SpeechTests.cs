@@ -18,6 +18,11 @@ public class SpeechTests
     [Fact]
     public void Silence_IsFlagged_SoItIsNeverSent()
     {
+        // Talking from the first moment to the last, with no pause to measure the background by, is still speech.
+        var talk = Enumerable.Range(0, 24000).Select(i => 0.3f * MathF.Abs(MathF.Sin(2 * MathF.PI * 4 * i / 16000f)) * MathF.Sin(2 * MathF.PI * 200 * i / 16000f)).ToArray();
+        Assert.False(SpeechAudio.Prepare(talk, 16000).Info.LooksSilent);
+        Assert.True(SpeechAudio.Prepare(Noise(2, 0.05f), 16000).Info.LooksSilent);     // a steady fan is not
+
         var (_, info) = SpeechAudio.Prepare(Noise(2, 0.002f), 16000);
         Assert.True(info.LooksSilent);
     }

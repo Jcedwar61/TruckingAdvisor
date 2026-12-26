@@ -172,12 +172,12 @@ RATING: {trip.ScoreBreakdown.RatingLabel.ToUpperInvariant()}{mid}
         foreach (var t in trips)
         {
             sb.AppendJoin(',',
-                Csv(t.Id.ToString()), Csv(t.StartedAt.ToString("yyyy-MM-dd", inv)), Csv(t.Cargo), Csv(t.Origin), Csv(t.Destination),
+                Csv(t.Id.ToString()), Csv(t.StartedAt.ToLocalTime().ToString("yyyy-MM-dd", inv)), Csv(t.Cargo), Csv(t.Origin), Csv(t.Destination),
                 t.DistanceMiles.ToString("F1", inv), t.AverageMpg.ToString("F2", inv),
                 t.SpeedingIncidents.ToString(inv), t.HarshBrakingIncidents.ToString(inv),
                 t.AddedTruckDamagePercent.ToString("F1", inv), t.AddedTrailerDamagePercent.ToString("F1", inv),
                 t.ScoreBreakdown.FinalScore.ToString(inv), Csv(t.ScoreBreakdown.RatingLabel),
-                (t.PaidRevenue > 0 ? t.PaidRevenue : (long)t.RecordedRevenue).ToString(inv), t.Fines.ToString(inv), t.Tolls.ToString(inv),
+                (t.PaidRevenue > 0 ? t.PaidRevenue : t.State == TruckingAdvisor.Shared.Enums.DeliveryState.Completed ? (long)t.RecordedRevenue : 0).ToString(inv), t.Fines.ToString(inv), t.Tolls.ToString(inv),
                 t.TransportCosts.ToString(inv), t.CancelPenalty.ToString(inv), t.NetIncome.ToString(inv), t.GameXp.ToString(inv));
             sb.Append("\r\n");
         }

@@ -108,7 +108,7 @@ public sealed class ViewerCallGate
         }
 
         if (!EnabledCommands().Any(c => c.Role == role)) { rejectedBecause = "that command is off"; return null; }
-        if (_settings.SubscribersOnly && !message.IsPrivileged && !message.IsSubscriber && !reward)
+        if (_settings.SubscribersOnly && !message.IsPrivileged && !message.IsSubscriber && !message.IsVip && !reward)
         { rejectedBecause = "subscribers only"; return null; }
 
         string text = Clean(body);

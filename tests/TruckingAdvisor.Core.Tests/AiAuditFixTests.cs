@@ -164,8 +164,8 @@ public class AiAuditFixTests
         var s = new AiSettings { GlobalAiEnabled = true, Quality = AiQuality.Best, DailySpendLimitUsd = 0 };
         var usage = new AiUsageTracker();
         var client = new OpenAiClientService(s, usage, () => "sk-test", api);
-        await client.CompleteAsync("sys", "hi", 80, CancellationToken.None);   // gpt-5 answers 1000 in / 1000 out
-        var (pin, pout) = AiModelCatalog.ChatPrice("gpt-5");
+        await client.CompleteAsync("sys", "hi", 80, CancellationToken.None);   // answers 1000 in / 1000 out
+        var (pin, pout) = AiModelCatalog.ChatPrice("gpt-6.2-sol");
         Assert.Equal((1000 * pin + 1000 * pout) / 1_000_000m, usage.Data.Today.EstimatedCostUsd);
     }
 
@@ -297,7 +297,7 @@ public class AiAuditFixTests
         var t = new Transport();
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             RealtimeVoiceSession.StartAsync(t, new AiSettings { ApiBaseUrl = "http://example.com/v1" }, new AiUsageTracker(), "k", "x", "ash", default));
-        Assert.Equal("ws://localhost:8080/v1/realtime?model=gpt-realtime-mini",
+        Assert.Equal("ws://localhost:8080/v1/realtime?model=gpt-realtime-2.1-mini",
             RealtimeVoiceSession.RealtimeUri(new AiSettings { ApiBaseUrl = "http://localhost:8080/v1" })!.ToString());
     }
 
