@@ -176,7 +176,7 @@ public sealed class AiSettingsWindow : Window
         form.Children.Add(_mic);
         _speechMode.ItemsSource = new[]
         {
-            "Automatic: OpenAI when AI is on, otherwise Whisper on this PC (recommended)",
+            "Automatic: OpenAI with a key, else Whisper (recommended)",
             "Whisper on this PC only (free, private, offline)",
             "OpenAI first (needs AI on), Whisper on this PC as backup",
             "Windows basic recognition (least accurate)"
@@ -336,7 +336,6 @@ public sealed class AiSettingsWindow : Window
         var save = Button("Save key (encrypted)", async (_, _) =>
         {
             if (SelectedFree is not { } f) return;
-            if (f.Provider.Id == AiLlmProvider.Cloudflare) { _s.CloudflareAccountId = _cloudflareId.Text.Trim(); _s.Save(); }
             if (!string.IsNullOrWhiteSpace(_freeKey.Password)) ApiKeyStore.Save(_freeKey.Password.Trim(), f.Provider.Id);
             else if (!ApiKeyStore.Exists(f.Provider.Id)) { _freeStatus.Text = "Paste a key first."; return; }
             _freeKey.Clear();
@@ -388,7 +387,11 @@ public sealed class AiSettingsWindow : Window
         if (SelectedFree is not { } f || _router is null) return;
         _freeAbout.Text = f.Provider.About + (f.Provider.NeedsKey ? $" Get a key at {f.Provider.KeyPage}." : "");
         _freeLocal.IsChecked = f.IsSetUp;
-        _freeStatus.Text = (f.IsSetUp ? f.Provider.NeedsKey ? "A key is saved (encrypted for your Windows account)." : "Switched on." : f.Provider.NeedsKey ? "No key saved." : "Switched off.")
+        if (!f.IsSetUp && f.Provider.NeedsKey && ApiKeyStore.Exists(f.Provider.Id))
+            _freeStatus.Text = f.Provider.Id == AiLlmProvider.Cloudflare
+                ? "A key is saved, but Cloudflare also needs your account ID (32 letters and digits)."
+                : "The saved key can't be read (it was saved by another Windows user). Paste it again.";
+        else _freeStatus.Text = (f.IsSetUp ? f.Provider.NeedsKey ? "A key is saved (encrypted for your Windows account)." : "Switched on." : f.Provider.NeedsKey ? "No key saved." : "Switched off.")
             + (f.IsSetUp && f.LastError is { } err ? $" Last problem: {err}" : "");
         var ready = _router.Free.Where(x => x.IsSetUp).Select(x => x.Provider.Name).ToList();
         _freeInUse.Text = ready.Count == 0 ? "No free AI is set up yet." : "Set up: " + string.Join(", ", ready) + ".";
@@ -397,6 +400,11 @@ public sealed class AiSettingsWindow : Window
 
     private async Task CheckFreeAsync(FreeAiClient f)
     {
+        if (f.Provider.Id == AiLlmProvider.Cloudflare && _s.CloudflareAccountId != _cloudflareId.Text.Trim())
+        {
+            _s.CloudflareAccountId = _cloudflareId.Text.Trim();
+            _s.Save();
+        }
         _freeStatus.Text = $"Checking {f.Provider.Name}...";
         string result;
         try { result = await f.CheckAsync(); }
@@ -535,7 +543,7 @@ public sealed class AiSettingsWindow : Window
         _s.DispatcherVolume = (float)_dispatchVol.Value;
         _s.AdvisorVolume = (float)_advisorVol.Value;
         _s.GlobalAiEnabled = _enabled.IsChecked == true;
-        if (_router is not null) _s.FreeAiFirst = _freeFirst.IsChecked == true;
+        if (_router is not null) { _s.FreeAiFirst = _freeFirst.IsChecked == true; _s.CloudflareAccountId = _cloudflareId.Text.Trim(); }
         _s.MicrophoneEnabled = _mic.IsChecked == true;
         if (EnumPicker.TryGet(_activity, out RadioActivitySetting a)) _s.RadioActivity = a;
         if (int.TryParse(_maxTokens.Text, NumberStyles.Integer, inv, out var mt)) _s.MaxResponseTokens = Math.Clamp(mt, 32, 1000);

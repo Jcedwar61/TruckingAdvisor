@@ -1,5 +1,11 @@
 # Changelog - TruckingAdvisor
 
+## [v3.11.1] - 2026-12-26
+
+### Fixed
+- **Cloudflare free AI:** a new or corrected account ID is used when you press **Check** or **Save**, not only with **Save key**. When only the ID is missing, Settings says so instead of "No key saved".
+- The speech recognition choice in Settings is no longer cut off.
+
 ## [v3.11.0] - 2026-12-26
 Free AI, plus fixes from a check of the whole app.
 
