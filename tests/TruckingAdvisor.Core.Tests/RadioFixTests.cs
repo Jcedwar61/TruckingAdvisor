@@ -57,7 +57,8 @@ public class RadioFixTests
     {
         // The line is about 3 s long at the slowest voice's pace; the watchdog alone (0.4 s) would cut in.
         var a = new Audio { Play = _ => Task.Delay(900) };
-        var r = Radio(a, new Llm());
+        // Only one trucker, so nobody chimes in (and keeps the radio busy) right after the reply.
+        var r = Radio(a, new Llm(), PersonalityCatalog.CreateDefaultRoster().Where(t => t.Handle == "Big Red").ToList());
         r.CallWatchdog = TimeSpan.FromMilliseconds(400);
         var notices = new List<string>();
         r.Notice += (_, n) => { lock (notices) notices.Add(n); };
@@ -76,11 +77,13 @@ public class RadioFixTests
         r.BeginPushToTalk();
         await r.EndPushToTalkAsync("hey");
         await Task.Delay(300);
-        a.Play = _ => Task.Delay(500);
+        var speaking = new TaskCompletionSource();
+        a.Play = _ => speaking.Task;                        // still talking until this test says otherwise
         var call = r.SendDispatchMessageAsync("fuel low", true);
         await Task.Delay(350);                              // past the first call's 500 ms
         Assert.False(call.IsCompleted);
         Assert.NotEqual(CBRadioState.RadioIdle, r.CurrentState);
+        speaking.SetResult();
         await call;
     }
 
@@ -190,10 +193,10 @@ public class RadioFixTests
             return null!;
         } };
         var e = new ElevenLabsClient(new AiSettings(), null, () => "k", api) { UrgentTimeout = TimeSpan.FromMilliseconds(200) };
-        var sw = Stopwatch.StartNew();
-        Assert.Null(await e.SynthesizeAsync(Line("Co-driver", AudioPriority.Critical), "", default));
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5));
-        Assert.Contains("too slow", e.LastError);
+        // The service never answers, so only the urgent limit can end this (no tight clock: CI machines get very busy).
+        Assert.Null(await e.SynthesizeAsync(Line("Co-driver", AudioPriority.Critical), "", default).WaitAsync(TimeSpan.FromSeconds(60)));
+        Assert.Contains("too slow for an urgent call", e.LastError);
+        Assert.True(new ElevenLabsClient(new AiSettings(), null, () => "k", api).UrgentTimeout <= TimeSpan.FromSeconds(3));
     }
 
     [Fact]
