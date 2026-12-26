@@ -47,7 +47,7 @@ public sealed class AiSettingsWindow : Window
     private readonly Func<VoiceEngine, Task<string>>? _testVoices;
     private readonly Func<int, Task<string>>? _testMic;
     private readonly ComboBox _speechMode = new(), _whisperModel = new();
-    private readonly CheckBox _keepMicReady = new() { Content = "Keep the microphone ready so your first word isn't cut off (only the last half second is held in memory; nothing is saved or sent until you press push-to-talk)" };
+    private readonly CheckBox _keepMicReady = new() { Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Keep the microphone ready so your first word isn't cut off (only the last half second is held in memory; nothing is saved or sent until you press push-to-talk)" } };
     private readonly TextBlock _micTestResult = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
     private readonly TextBox _priceIn = new(), _priceOut = new(), _priceStt = new(), _priceTts = new();
     private readonly TextBox _handle = new(), _companyName = new();
@@ -253,7 +253,7 @@ public sealed class AiSettingsWindow : Window
         form.Children.Add(Header("DeepSeek (paid, optional second AI)"));
         form.Children.Add(Indent(new TextBlock
         {
-            Text = "Add a DeepSeek key and the truckers' conversations with each other are written by DeepSeek (lively and inexpensive) while OpenAI keeps the quick replies to you. Either AI works alone too, and each covers for the other if it fails. Get a key at platform.deepseek.com.",
+            Text = "Used when free AI isn't set up or has run out. Add a DeepSeek key and the truckers' conversations with each other are written by DeepSeek (lively and inexpensive) while OpenAI keeps the quick replies to you. Either AI works alone too, and each covers for the other if it fails. Get a key at platform.deepseek.com.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, FontSize = 11
         }));
         form.Children.Add(Row("DeepSeek API key", _dsKey));
@@ -576,7 +576,7 @@ public sealed class AiSettingsWindow : Window
         var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
-        var tb = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
+        var tb = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 6, 0) };
         Grid.SetColumn(input, 1);
         grid.Children.Add(tb);
         grid.Children.Add(input);
