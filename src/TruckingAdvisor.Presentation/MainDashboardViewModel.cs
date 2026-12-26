@@ -205,11 +205,14 @@ public sealed partial class MainDashboardViewModel : INotifyPropertyChanged, IDi
 
     // ---- Telemetry path (background thread) ----
 
+    /// <summary>The game was connected in this session, so the career may have changed.</summary>
+    private volatile bool _drove;
+
     private void OnTelemetryUpdated(object? sender, AtsTelemetrySnapshot snapshot)
     {
         ApplyUnits(snapshot.GameId);
         if (snapshot.IsDemoData) SeedDemoHistoryOnce();
-        else if (snapshot.IsLive) RemoveDemoHistory();
+        else if (snapshot.IsLive) { RemoveDemoHistory(); _drove = true; }
         // A disconnect publishes a mostly empty snapshot: nothing to coach, and the speed change across
         // the gap (live -> empty -> live) is not acceleration or braking.
         bool hasData = snapshot.IsLive || snapshot.IsDemoData;
@@ -280,7 +283,7 @@ public sealed partial class MainDashboardViewModel : INotifyPropertyChanged, IDi
             "High" => AudioPriority.High,
             _ => AudioPriority.Normal
         };
-        if (incident.IncidentType == "HarshBraking") AchievementManager.OnHarshBraking(Career);
+        if (incident.IncidentType == "HarshBraking" && !_telemetry.LatestSnapshot.IsDemoData) AchievementManager.OnHarshBraking(Career);
         // The onboard co-driver words it in the chosen personality (or stays quiet in Minimal mode).
         if (CoDriverPhrase(incident) is { } spoken)
             _audio.EnqueueAnnouncement(spoken, priority, "advisor");
@@ -365,7 +368,7 @@ public sealed partial class MainDashboardViewModel : INotifyPropertyChanged, IDi
     {
         SaveMapMemories();
         // Streaks and "miles since harsh braking" also change between deliveries.
-        if (!IsReplay && !_demoHistoryShown && !_telemetry.LatestSnapshot.IsDemoData) SafeDb(db => db.SaveCareer(Career));
+        if (_drove && !_demoHistoryShown) SafeDb(db => db.SaveCareer(Career));
         _cts.Cancel();
         _telemetry.TelemetryUpdated -= OnTelemetryUpdated;
         _analyzer.IncidentDetected -= OnIncidentDetected;
