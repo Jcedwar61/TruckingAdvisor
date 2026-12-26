@@ -24,7 +24,19 @@ public sealed partial class MainDashboardViewModel
         Raise(nameof(ShowSetupChecklist));
     }
 
-    public IReadOnlyList<SetupStep> SetupSteps => new[]
+    private SetupStep[] _setupSteps = Array.Empty<SetupStep>();
+
+    /// <summary>The same list until a step changes: the window asks 10 times a second and would redraw every row for a new one.</summary>
+    public IReadOnlyList<SetupStep> SetupSteps
+    {
+        get
+        {
+            var now = BuildSetupSteps();
+            return _setupSteps.SequenceEqual(now) ? _setupSteps : _setupSteps = now;
+        }
+    }
+
+    private SetupStep[] BuildSetupSteps() => new[]
     {
         new SetupStep("Find the game", _gameFound, "Found automatically on any drive, or pick the folder in More > Install Telemetry Plugin."),
         new SetupStep("Install the telemetry plugin", _pluginInstalled, "More > Install Telemetry Plugin (backs up anything it replaces)."),

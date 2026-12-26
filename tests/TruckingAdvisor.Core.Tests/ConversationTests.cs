@@ -175,18 +175,19 @@ public class ConversationTests
         var reply = await router.CompleteAsync("s", "u", 80, LlmJob.Reply, CancellationToken.None);
         var convo = await router.CompleteAsync("s", "u", 80, LlmJob.Conversation, CancellationToken.None);
         Assert.StartsWith("openai:", reply!.Text);
-        Assert.Equal("deepseek:deepseek-chat", convo!.Text);
-        Assert.StartsWith("DeepSeek deepseek-chat", router.LastUsed(LlmJob.Conversation));
-        Assert.Equal("DeepSeek deepseek-chat", settings.ConversationModel);
+        Assert.Equal("deepseek:deepseek-v4-pro", convo!.Text);
+        Assert.StartsWith("DeepSeek deepseek-v4-pro", router.LastUsed(LlmJob.Conversation));
+        Assert.Equal("DeepSeek deepseek-v4-pro", settings.ConversationModel);
 
         // DeepSeek request: its own token parameter and a livelier temperature for conversation.
         var ds = api.Requests.Single(r => r.Url.Contains("deepseek")).Body;
         Assert.True(ds.TryGetProperty("max_tokens", out _));
         Assert.Equal(1.3, ds.GetProperty("temperature").GetDouble(), 2);
+        Assert.Equal("disabled", ds.GetProperty("thinking").GetProperty("type").GetString()); // or it thinks the reply budget away
         // OpenAI conversation model choice is the strongest writer, not the quickest.
         settings.ConversationWriter = ConversationWriter.OpenAI;
         var viaOpenAi = await router.CompleteAsync("s", "u", 80, LlmJob.Conversation, CancellationToken.None);
-        Assert.Equal("openai:gpt-4.1", viaOpenAi!.Text);
+        Assert.Equal("openai:gpt-6.2-sol", viaOpenAi!.Text);
     }
 
     [Fact]
@@ -207,11 +208,11 @@ public class ConversationTests
     public async Task DeepSeek_SkipsARejectedModel_AndDiscoversNewerOnes()
     {
         var (router, api, _) = Router(openAiKey: false);
-        api.Status = (url, model) => model == "deepseek-chat" ? HttpStatusCode.NotFound : HttpStatusCode.OK;
+        api.Status = (url, model) => model == "deepseek-flash" ? HttpStatusCode.NotFound : HttpStatusCode.OK;
         var r = await router.CompleteAsync("s", "u", 80, LlmJob.Reply, CancellationToken.None);
-        Assert.Equal("deepseek:deepseek-reasoner", r!.Text);
+        Assert.Equal("deepseek:deepseek-v4-pro", r!.Text);
 
-        var listed = new[] { ("deepseek-chat", 1L), ("deepseek-v5-pro", 3L), ("deepseek-v5-flash", 2L) };
+        var listed = new[] { ("deepseek-flash", 1L), ("deepseek-v5-pro", 3L), ("deepseek-v5-flash", 2L) };
         var forConvo = AiModelCatalog.Discover(listed, "deepseek-", AiModelCatalog.DeepSeekReply, LlmJobKind.Conversation);
         Assert.Equal(new[] { "deepseek-v5-pro", "deepseek-v5-flash" }, forConvo);
         var gpt = AiModelCatalog.Discover(new[] { ("gpt-7", 9L), ("gpt-7-pro", 9L), ("gpt-7-mini", 8L), ("gpt-7-realtime", 9L) }, "gpt-",
@@ -219,9 +220,9 @@ public class ConversationTests
         // No costly -pro, no realtime, and no full-size model the price table doesn't know yet (priced at the dearest tier).
         Assert.Equal(new[] { "gpt-7-mini" }, gpt);
 
-        var priced = AiModelCatalog.Discover(new[] { ("gpt-6.2-astra", 9L), ("gpt-6-cyber", 9L), ("gpt-5.4", 8L), ("gpt-6-luna", 7L) }, "gpt-",
+        var priced = AiModelCatalog.Discover(new[] { ("gpt-6.2-astra", 9L), ("gpt-6-cyber", 9L), ("gpt-5.4-mini", 8L), ("gpt-5.6-luna", 7L) }, "gpt-",
             AiModelCatalog.Conversation, LlmJobKind.Conversation);
-        Assert.Equal(new[] { "gpt-5.4", "gpt-6-luna" }, priced);         // premium astra / cyber tiers are never picked
+        Assert.Equal(new[] { "gpt-5.4-mini", "gpt-5.6-luna" }, priced);         // premium astra / cyber tiers are never picked
         Assert.All(priced, m => Assert.True(AiModelCatalog.ChatPrice(m).Output <= AiModelCatalog.MaxDiscoveredOutputPrice));
     }
 }

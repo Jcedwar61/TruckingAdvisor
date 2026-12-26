@@ -119,8 +119,15 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
     private readonly Queue<(string Id, DateTimeOffset At)> _seenOrder = new();
     private readonly Dictionary<string, Queue<DateTimeOffset>> _rate = new();
     private readonly Channel<(ConvoyPacket Packet, bool IsNew, bool AnswersMine)> _playback =
-        Channel.CreateBounded<(ConvoyPacket, bool, bool)>(new BoundedChannelOptions(MaxQueuedPlayback) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
+        Channel.CreateBounded<(ConvoyPacket, bool, bool)>(new BoundedChannelOptions(MaxQueuedPlayback) { FullMode = BoundedChannelFullMode.Wait /* TryWrite says false when full; DropWrite wouldn't */, SingleReader = true });
+    /// <summary>The last lines that got an answer.</summary>
+    private readonly Queue<string> _answered = new();
+    private readonly object _sendLock = new();
+    private Task _sendTail = Task.CompletedTask;
     private DateTimeOffset _lastHello = DateTimeOffset.MinValue;
+    private bool _helloPlanned;
+    private volatile bool _saidHello;
+    private int _failures;
     private DateTimeOffset _lastClockWarning = DateTimeOffset.MinValue;
     private DateTimeOffset _lastDropWarning = DateTimeOffset.MinValue;
     private Task? _subscribeLoop, _presenceLoop, _playbackLoop;
@@ -179,8 +186,12 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
 
     private string MyName => _company.DisplayHandle;
 
+    /// <summary>A PC that just said hello waits this long before answering another newcomer.</summary>
+    public TimeSpan HelloSpacing { get; set; } = TimeSpan.FromSeconds(20);
+
     public void Start()
     {
+        _transport.Opened = OnOpened;
         _radio.ChannelChanged += OnChannelChanged;
         _playbackLoop ??= Task.Run(() => PlaybackLoopAsync(_cts.Token));
         _subscribeLoop ??= Task.Run(() => SubscribeLoopAsync(_cts.Token));
@@ -198,16 +209,17 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
     }
 
     /// <summary>True when this PC answers for the convoy's AI.</summary>
-    public bool IsEffectiveHost
+    public bool IsEffectiveHost => IsHostAmong(Members);
+
+    /// <summary>The same among the PCs on one channel: a host on another channel doesn't hear the line, so it can't answer it.</summary>
+    private bool IsEffectiveHostOn(int channel) => IsHostAmong(Members.Where(m => m.Channel == channel).ToList());
+
+    private bool IsHostAmong(IReadOnlyList<ConvoyMember> others)
     {
-        get
-        {
-            var others = Members;
-            var claimers = others.Where(m => m.ClaimsHost).Select(m => m.Node).ToList();
-            if (_settings.ConvoyHost) return claimers.All(n => string.CompareOrdinal(NodeId, n) < 0);
-            if (claimers.Count > 0) return false;
-            return others.All(m => string.CompareOrdinal(NodeId, m.Node) < 0);
-        }
+        var claimers = others.Where(m => m.ClaimsHost).Select(m => m.Node).ToList();
+        if (_settings.ConvoyHost) return claimers.All(n => string.CompareOrdinal(NodeId, n) < 0);
+        if (claimers.Count > 0) return false;
+        return others.All(m => string.CompareOrdinal(NodeId, m.Node) < 0);
     }
 
     // ---- IRadioRelay (called by the radio) ----
@@ -223,7 +235,7 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
             Truck = TruckFacts.From(_telemetry(), MyName)
         });
         if (!ask) return RelayDecision.NoReply;
-        if (others.Count == 0 || IsEffectiveHost) return RelayDecision.AnswerLocally;
+        if (others.Count == 0 || IsEffectiveHostOn(channel)) return RelayDecision.AnswerLocally;
 
         string id = lineId;
         lock (_lock) _pending[id] = (text, channel);
@@ -232,7 +244,11 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
             try { await Task.Delay(HostReplyTimeout, _cts.Token); }
             catch (OperationCanceledException) { return; }
             bool stillWaiting;
-            lock (_lock) stillWaiting = _pending.Remove(id);
+            lock (_lock)
+            {
+                stillWaiting = _pending.Remove(id);
+                if (stillWaiting) FirstAnswerLocked(id); // the host's answer, if it still comes, is not played on top
+            }
             if (!stillWaiting) return;
             Status("The convoy host didn't answer, so this PC answered.");
             await _radio.AnswerCallerAsync(new CallerRequest(MyName, text, CallerRole.Trucker, CallerSource.PlayerFallback)
@@ -338,6 +354,7 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
             RememberLocked(p.Id, now);
             isNew = TrackMemberLocked(p, now);
             mine = !contentBlocked && p.Type == "ai" && p.ReplyTo is not null && _pending.Remove(p.ReplyTo);
+            if (!contentBlocked && p.Type == "ai" && p.ReplyTo is not null && !FirstAnswerLocked(p.ReplyTo)) return null;
         }
         if (isNew) MembersChanged?.Invoke();
         if (contentBlocked && p.Type is "tx" or "ai") return null;
@@ -389,6 +406,15 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
         _seenOrder.Enqueue((id, now));
     }
 
+    /// <summary>True for the first answer to a line; a second one (the host was only slow) is not played again.</summary>
+    private bool FirstAnswerLocked(string lineId)
+    {
+        if (_answered.Contains(lineId)) return false;
+        _answered.Enqueue(lineId);
+        if (_answered.Count > 64) _answered.Dequeue();
+        return true;
+    }
+
     private bool WithinRateLocked(string node, string type, DateTimeOffset now)
     {
         string key = node + "|" + type;
@@ -425,7 +451,8 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
 
             case "tx" when !string.IsNullOrWhiteSpace(p.Text):
             {
-                if (p.Channel != _radio.ActiveChannel) break; // different CB channel: not heard
+                // Different CB channel: not heard. Viewers' questions for dispatch and the shop are, like the answers to them.
+                if (p.Channel != _radio.ActiveChannel && !(p.Viewer && p.Channel == CBRadioService.DispatchChannel)) break;
                 string name = p.Name ?? p.From;
                 string text = p.Text!;
                 if (p.Viewer)
@@ -433,7 +460,7 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
                     await _radio.PlayRelayedLineAsync($"{name} (Twitch chat, {p.From}'s stream)", name, text, p.Channel,
                         speak: p.Speak, cancellationToken: _cts.Token);
                 }
-                else if (p.Ask && IsEffectiveHost)
+                else if (p.Ask && IsEffectiveHostOn(p.Channel))
                 {
                     var role = RoleFor(text);
                     await _radio.AnswerCallerAsync(new CallerRequest(name, text, role, CallerSource.Convoy)
@@ -476,14 +503,15 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
         if (p.Type == "bye") return false; // leaving: removed when processed
         bool isNew = !_members.TryGetValue(p.Node, out var old) || now - old.LastSeen > MemberTimeout;
         var truck = p.Type is "hello" or "tx" && !p.Viewer ? p.Truck ?? old?.Truck : old?.Truck;
-        // Viewer lines and AI replies carry the listener's channel too.
-        _members[p.Node] = new ConvoyMember(p.Node, p.From, p.Host, p.Channel, now, truck);
+        // Only a driver's own line and the presence say which channel that PC is on: dispatch, shop and safety answers
+        // (and viewers' questions to them) always go out on their own channel.
+        int channel = p.Type == "hello" || (p.Type == "tx" && !p.Viewer) ? p.Channel : old?.Channel ?? p.Channel;
+        _members[p.Node] = new ConvoyMember(p.Node, p.From, p.Host, channel, now, truck);
         return isNew;
     }
 
     private async Task SubscribeLoopAsync(CancellationToken ct)
     {
-        int failures = 0;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -491,7 +519,7 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
                 Status("Joining the convoy...");
                 await foreach (var raw in _transport.SubscribeAsync(ct))
                 {
-                    failures = 0;
+                    _failures = 0;
                     if (Accept(raw) is not { } a) continue;
                     // Playback runs one message after another on its own loop, so reading never waits for the radio.
                     // A full queue means the radio can't keep up: the extra message is dropped.
@@ -503,7 +531,7 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
             catch (Exception ex) { Status($"Convoy connection problem: {ex.Message}"); }
             IsConnected = false;
             if (ct.IsCancellationRequested) break;
-            var delay = RetryDelays[Math.Min(failures++, RetryDelays.Length - 1)];
+            var delay = RetryDelays[Math.Min(_failures++, RetryDelays.Length - 1)];
             Status($"Convoy disconnected. Reconnecting in {delay.TotalSeconds:F0} s...");
             try { await Task.Delay(delay, ct); } catch (OperationCanceledException) { break; }
         }
@@ -523,12 +551,22 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
         catch (OperationCanceledException) { }
     }
 
+    /// <summary>The relay connection is open (at the start, and again after every reconnect).</summary>
+    private void OnOpened()
+    {
+        if (_cts.IsCancellationRequested) return;
+        _failures = 0;
+        IsConnected = true;
+        Status(Members.Count > 0 ? $"In the convoy as {MyName}." : $"In the convoy as {MyName}. Waiting for other drivers...", "In the convoy.");
+        if (_saidHello) SendHello(force: false); // others may have come and gone while we were away
+    }
+
     private async Task PresenceLoopAsync(CancellationToken ct)
     {
         // Give the subscription a moment to open so the first hello's answers aren't missed.
         try { await Task.Delay(TimeSpan.FromSeconds(1.5), ct); } catch (OperationCanceledException) { return; }
-        IsConnected = true;
-        Status($"In the convoy as {MyName}. Waiting for other drivers...", "In the convoy. Waiting for other drivers...");
+        if (_transport.Opened is null) OnOpened(); // this relay can't tell: assume it's open by now
+        _saidHello = true;
         while (!ct.IsCancellationRequested)
         {
             SendHello(force: true);
@@ -554,7 +592,21 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
         var now = _clock();
         lock (_lock)
         {
-            if (!force && now - _lastHello < TimeSpan.FromSeconds(20)) return;
+            var wait = _lastHello + HelloSpacing - now;
+            if (!force && wait > TimeSpan.Zero)
+            {
+                // Too soon after the last one, which the newcomer may have missed: say it once when the time is up.
+                if (_helloPlanned) return;
+                _helloPlanned = true;
+                _ = Task.Run(async () =>
+                {
+                    try { await Task.Delay(wait, _cts.Token); }
+                    catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException) { return; }
+                    lock (_lock) _helloPlanned = false;
+                    SendHello(force: true);
+                });
+                return;
+            }
             _lastHello = now;
         }
         Send(new ConvoyPacket { Type = "hello", Id = NewId(), Channel = _radio.ActiveChannel, Truck = TruckFacts.From(_telemetry(), MyName) });
@@ -564,17 +616,25 @@ public sealed class ConvoySync : IRadioRelay, IAsyncDisposable
     {
         var full = packet with { Node = NodeId, From = MyName, Host = _settings.ConvoyHost };
         string sealedText = _crypto.Seal(JsonSerializer.Serialize(full, Json));
-        _ = Task.Run(async () =>
+        // One after another, so an answer can't overtake its question on the way out.
+        lock (_sendLock)
         {
+            var previous = _sendTail;
+            _sendTail = Task.Run(() => SendAfterAsync(previous, sealedText));
+        }
+
+        async Task SendAfterAsync(Task previous, string text)
+        {
+            await previous;
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(10));
-                await _transport.PublishAsync(sealedText, timeout.Token);
+                await _transport.PublishAsync(text, timeout.Token);
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { Status(ex is ConvoyRelayException ? ex.Message : $"Couldn't reach the convoy: {ex.Message}"); }
-        });
+        }
     }
 
     private void Status(string message, string? forLog = null)

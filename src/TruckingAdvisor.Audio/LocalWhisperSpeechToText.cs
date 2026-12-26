@@ -41,10 +41,13 @@ public sealed class LocalWhisperSpeechToText : ISpeechToText, IDisposable
     public Task EnsureModelAsync()
     {
         if (ModelReady) return Task.CompletedTask;
-        if (_download is { IsCompleted: false }) return _download;
         var model = Model;
+        var before = _download is { IsCompleted: false } ? _download : null;
+        if (before is not null && _downloadFile == model.FileName) return before;
+        _downloadFile = model.FileName;
         _download = Task.Run(async () =>
         {
+            if (before is not null) await before; // the other model is still coming in: this one is next
             try
             {
                 AppLog.Info($"Downloading speech model {model.FileName}");
@@ -62,6 +65,8 @@ public sealed class LocalWhisperSpeechToText : ISpeechToText, IDisposable
         });
         return _download;
     }
+
+    private string? _downloadFile;
 
     /// <summary>Loads the model in the background so the first push-to-talk isn't the slow one.</summary>
     public Task WarmUpAsync() => Task.Run(async () =>
@@ -127,7 +132,10 @@ public sealed class LocalWhisperSpeechToText : ISpeechToText, IDisposable
 
     public void Dispose()
     {
+        // Never free the engine under a clip that is still being recognized; the process is ending anyway.
+        if (!_lock.Wait(TimeSpan.FromSeconds(2))) return;
         _factory?.Dispose();
         _factory = null;
+        _lock.Release();
     }
 }

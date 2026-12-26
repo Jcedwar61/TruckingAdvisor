@@ -33,6 +33,8 @@ public sealed class UpdateChecker
     private readonly string _repository;
 
     public Version CurrentVersion { get; }
+    /// <summary>A download that goes silent this long is given up (and tried again at the next check).</summary>
+    public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(60);
 
     public UpdateChecker(Version currentVersion, HttpMessageHandler? handler = null, string repository = DefaultRepository)
     {
@@ -131,9 +133,14 @@ public sealed class UpdateChecker
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[81920];
             long done = 0;
-            int read;
-            while ((read = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            while (true)
             {
+                idle.CancelAfter(IdleTimeout); // HttpClient.Timeout doesn't cover the body
+                int read;
+                try { read = await input.ReadAsync(buffer, idle.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException("The download stalled."); }
+                if (read == 0) break;
                 sha.AppendData(buffer, 0, read);
                 await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                 done += read;

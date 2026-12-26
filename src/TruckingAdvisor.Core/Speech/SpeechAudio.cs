@@ -108,10 +108,11 @@ public static class SpeechAudio
         // Noise floor = quiet 20th percentile; speech = clearly above it.
         var sorted = energy.OrderBy(e => e).ToArray();
         float floor = sorted[(int)(sorted.Length * 0.2)];
-        float threshold = Math.Max(floor * 3f, Math.Max(0.004f, maxE * 0.08f));
+        // A clip with no pause at all has speech for a "floor": never ask for more than 30% of the loudest part.
+        float threshold = Math.Max(Math.Min(floor * 3f, maxE * 0.3f), Math.Max(0.004f, maxE * 0.08f));
         int first = Array.FindIndex(energy, e => e > threshold), last = Array.FindLastIndex(energy, e => e > threshold);
         int voiced = energy.Count(e => e > threshold);
-        bool silent = first < 0 || voiced * 0.02 < 0.25 || maxE < 0.006f;
+        bool silent = first < 0 || voiced * 0.02 < 0.25 || maxE < 0.006f || maxE < floor * 2f; // steady all through: hum or fan noise
         if (silent) return (s, new SpeechClipInfo(voiced * 0.02, peak, (float)rmsAll, 1, true));
 
         // Keep 200 ms before and 300 ms after speech so word edges aren't clipped.

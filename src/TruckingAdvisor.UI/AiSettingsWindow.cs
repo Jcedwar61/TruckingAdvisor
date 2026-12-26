@@ -27,6 +27,15 @@ public sealed class AiSettingsWindow : Window
     private readonly TextBlock _writerInUse = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11 };
     private readonly TextBox _dsPriceIn = new(), _dsPriceOut = new();
     private readonly VirtualCompanyProfile _company;
+    private readonly ComboBox _free = new();
+    private readonly TextBlock _freeAbout = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, FontSize = 11 };
+    private readonly PasswordBox _freeKey = new();
+    private readonly TextBox _cloudflareId = new();
+    private readonly TextBlock _freeStatus = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _freeInUse = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11 };
+    private readonly CheckBox _freeFirst = new() { Content = "Use free AI first, paid AI only as backup" };
+    private readonly CheckBox _freeLocal = new() { Content = "Use it (it must be running on this PC)" };
+    private FrameworkElement _freeKeyRow = null!, _cloudflareRow = null!;
 
     private readonly CheckBox _enabled = new() { Content = "Enable AI (CB truckers, dispatcher, voice)" };
     private readonly PasswordBox _key = new();
@@ -38,7 +47,7 @@ public sealed class AiSettingsWindow : Window
     private readonly Func<VoiceEngine, Task<string>>? _testVoices;
     private readonly Func<int, Task<string>>? _testMic;
     private readonly ComboBox _speechMode = new(), _whisperModel = new();
-    private readonly CheckBox _keepMicReady = new() { Content = "Keep the microphone ready so your first word isn't cut off (only the last half second is held in memory; nothing is saved or sent until you press push-to-talk)" };
+    private readonly CheckBox _keepMicReady = new() { Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Keep the microphone ready so your first word isn't cut off (only the last half second is held in memory; nothing is saved or sent until you press push-to-talk)" } };
     private readonly TextBlock _micTestResult = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
     private readonly TextBox _priceIn = new(), _priceOut = new(), _priceStt = new(), _priceTts = new();
     private readonly TextBox _handle = new(), _companyName = new();
@@ -108,7 +117,7 @@ public sealed class AiSettingsWindow : Window
         {
             "Free neural voices (Microsoft, natural; needs internet) - recommended",
             "Windows voices (offline, more robotic)",
-            "OpenAI voices (uses your API key; costs money)",
+            "OpenAI voices (uses your API key; costs money; OpenAI ends them on 6 January 2027)",
             "On-device voice (natural, offline, one-time ~145 MB download)",
             "On-device voice, best quality (offline, ~150 MB download; slower to start speaking)",
             "ElevenLabs voices (the most lifelike; uses your ElevenLabs key and credits)"
@@ -205,8 +214,11 @@ public sealed class AiSettingsWindow : Window
         form.Children.Add(Row("Co-driver volume", _advisorVol));
         form.Children.Add(_clean);
 
-        form.Children.Add(Header("OpenAI"));
+        form.Children.Add(Header("AI"));
         form.Children.Add(_enabled);
+        AddFreeAi(form);
+
+        form.Children.Add(Header("OpenAI (paid)"));
         form.Children.Add(Row("API key", _key));
         var keyButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(150, 4, 0, 0) };
         keyButtons.Children.Add(Button("Save key (encrypted)", SaveKey));
@@ -227,7 +239,7 @@ public sealed class AiSettingsWindow : Window
         form.Children.Add(Row("Longest reply (tokens)", _maxTokens));
         form.Children.Add(Indent(new TextBlock
         {
-            Text = "When AI is on, OpenAI receives: your push-to-talk recording (for transcription), what was said on the radio, and a short summary of game data (speed, fuel, load, destination). Nothing is sent while you aren't talking or chatter is off.",
+            Text = "When AI is on, OpenAI (only with an OpenAI key) receives: your push-to-talk recording (for transcription), what was said on the radio, and a short summary of game data (speed, fuel, load, destination). Nothing is sent while you aren't talking or chatter is off.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, FontSize = 11
         }));
         EnumPicker.Fill<RadioActivitySetting>(_activity);
@@ -238,10 +250,10 @@ public sealed class AiSettingsWindow : Window
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, FontSize = 11
         }));
 
-        form.Children.Add(Header("DeepSeek (optional second AI)"));
+        form.Children.Add(Header("DeepSeek (paid, optional second AI)"));
         form.Children.Add(Indent(new TextBlock
         {
-            Text = "Add a DeepSeek key and the truckers' conversations with each other are written by DeepSeek (lively and inexpensive) while OpenAI keeps the quick replies to you. Either AI works alone too, and each covers for the other if it fails. Get a key at platform.deepseek.com.",
+            Text = "Used when free AI isn't set up or has run out. Add a DeepSeek key and the truckers' conversations with each other are written by DeepSeek (lively and inexpensive) while OpenAI keeps the quick replies to you. Either AI works alone too, and each covers for the other if it fails. Get a key at platform.deepseek.com.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, FontSize = 11
         }));
         form.Children.Add(Row("DeepSeek API key", _dsKey));
@@ -262,7 +274,7 @@ public sealed class AiSettingsWindow : Window
         }));
         form.Children.Add(dsButtons);
         form.Children.Add(Indent(_dsKeyStatus));
-        _writer.ItemsSource = new[] { "Automatic (DeepSeek when it has a key, otherwise OpenAI)", "OpenAI", "DeepSeek" };
+        _writer.ItemsSource = new[] { "Automatic (free AI if set up, then DeepSeek, then OpenAI)", "OpenAI", "DeepSeek" };
         form.Children.Add(Row("Conversations written by", _writer));
         _writerInUse.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
         form.Children.Add(Indent(_writerInUse));
@@ -273,7 +285,7 @@ public sealed class AiSettingsWindow : Window
         form.Children.Add(Row("Daily spend limit (USD)", _spendLimit));
         form.Children.Add(Indent(new TextBlock
         {
-            Text = "The spend limit uses built-in cost estimates for each model actually used (set on the high side, so it stops a little early), " +
+            Text = "Free AI counts towards the request limit but never towards the spend limit. The spend limit uses built-in cost estimates for each model actually used (set on the high side, so it stops a little early), " +
                    "unless you enter prices below. Leave a price at 0 to use the built-in estimate; prices you enter (from openai.com/api/pricing) " +
                    "replace it, and the chat prices then apply to every OpenAI chat model the app falls back to.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, FontSize = 11
@@ -300,8 +312,97 @@ public sealed class AiSettingsWindow : Window
         buttons.Children.Add(Button("Cancel", (_, _) => { DialogResult = false; }));
         form.Children.Add(buttons);
 
-        Content = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 820 };
+        Content = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Min(820, SystemParameters.WorkArea.Height - 60) };
         LoadValues();
+    }
+
+    private FreeAiClient? SelectedFree => _router is { } r && _free.SelectedIndex >= 0 && _free.SelectedIndex < r.Free.Count ? r.Free[_free.SelectedIndex] : null;
+
+    private void AddFreeAi(StackPanel form)
+    {
+        if (_router is null) return;
+        form.Children.Add(Header("Free AI (no cost)"));
+        form.Children.Add(Indent(new TextBlock
+        {
+            Text = "Pick a service, get a free key on its website, save it here and tick Enable AI. Set up more than one and they cover for each other when one's free allowance runs out. " +
+                   "They receive what's said on the radio and a short summary of game data (speed, fuel, load, destination), never your voice recordings.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightGray, FontSize = 11
+        }));
+        form.Children.Add(Row("Service", _free));
+        form.Children.Add(Indent(_freeAbout));
+        form.Children.Add(_freeKeyRow = Row("Free key", _freeKey));
+        form.Children.Add(_cloudflareRow = Row("Account ID", _cloudflareId));
+        form.Children.Add(Indent(_freeLocal));
+        var save = Button("Save key (encrypted)", async (_, _) =>
+        {
+            if (SelectedFree is not { } f) return;
+            if (f.Provider.Id == AiLlmProvider.Cloudflare) { _s.CloudflareAccountId = _cloudflareId.Text.Trim(); _s.Save(); }
+            if (!string.IsNullOrWhiteSpace(_freeKey.Password)) ApiKeyStore.Save(_freeKey.Password.Trim(), f.Provider.Id);
+            else if (!ApiKeyStore.Exists(f.Provider.Id)) { _freeStatus.Text = "Paste a key first."; return; }
+            _freeKey.Clear();
+            await CheckFreeAsync(f);
+        });
+        var delete = Button("Delete saved key", (_, _) =>
+        {
+            if (SelectedFree is not { } f) return;
+            ApiKeyStore.Delete(f.Provider.Id);
+            f.Reset();
+            ShowFree();
+        });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(150, 4, 0, 0) };
+        buttons.Children.Add(save);
+        buttons.Children.Add(Button("Check", async (_, _) => { if (SelectedFree is { } f) await CheckFreeAsync(f); }));
+        buttons.Children.Add(delete);
+        form.Children.Add(buttons);
+        form.Children.Add(Indent(_freeStatus));
+        form.Children.Add(Indent(_freeFirst));
+        _freeInUse.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+        form.Children.Add(Indent(_freeInUse));
+
+        _freeLocal.Click += (_, _) =>
+        {
+            bool on = _freeLocal.IsChecked == true;
+            if (SelectedFree?.Provider.Id == AiLlmProvider.Ollama) _s.OllamaEnabled = on;
+            else if (SelectedFree?.Provider.Id == AiLlmProvider.LmStudio) _s.LmStudioEnabled = on;
+            _s.Save();
+            ShowFree();
+        };
+        _free.ItemsSource = _router.Free.Select(f => f.Provider.Name).ToList();
+        _free.SelectionChanged += (_, _) =>
+        {
+            _freeKey.Clear();
+            bool key = SelectedFree?.Provider.NeedsKey == true;
+            _freeKeyRow.Visibility = save.Visibility = delete.Visibility = key ? Visibility.Visible : Visibility.Collapsed;
+            _freeLocal.Visibility = key ? Visibility.Collapsed : Visibility.Visible;
+            _cloudflareRow.Visibility = SelectedFree?.Provider.Id == AiLlmProvider.Cloudflare ? Visibility.Visible : Visibility.Collapsed;
+            ShowFree();
+        };
+        _cloudflareId.Text = _s.CloudflareAccountId;
+        _freeFirst.IsChecked = _s.FreeAiFirst;
+        // Open on one that is already set up, else on the first (the best to start with).
+        _free.SelectedIndex = Math.Max(0, _router.Free.ToList().FindIndex(f => f.IsSetUp));
+    }
+
+    private void ShowFree()
+    {
+        if (SelectedFree is not { } f || _router is null) return;
+        _freeAbout.Text = f.Provider.About + (f.Provider.NeedsKey ? $" Get a key at {f.Provider.KeyPage}." : "");
+        _freeLocal.IsChecked = f.IsSetUp;
+        _freeStatus.Text = (f.IsSetUp ? f.Provider.NeedsKey ? "A key is saved (encrypted for your Windows account)." : "Switched on." : f.Provider.NeedsKey ? "No key saved." : "Switched off.")
+            + (f.IsSetUp && f.LastError is { } err ? $" Last problem: {err}" : "");
+        var ready = _router.Free.Where(x => x.IsSetUp).Select(x => x.Provider.Name).ToList();
+        _freeInUse.Text = ready.Count == 0 ? "No free AI is set up yet." : "Set up: " + string.Join(", ", ready) + ".";
+        ShowWriter();
+    }
+
+    private async Task CheckFreeAsync(FreeAiClient f)
+    {
+        _freeStatus.Text = $"Checking {f.Provider.Name}...";
+        string result;
+        try { result = await f.CheckAsync(); }
+        catch (Exception ex) { result = $"Check failed: {ex.Message}"; }
+        ShowFree();
+        if (ReferenceEquals(f, SelectedFree)) _freeStatus.Text = result;
     }
 
     private void LoadValues()
@@ -384,7 +485,7 @@ public sealed class AiSettingsWindow : Window
         string last = _router.LastUsed(LlmJob.Conversation);
         if (string.IsNullOrEmpty(last)) last = _s.ConversationModel;
         _writerInUse.Text = planned == "offline lines"
-            ? "No AI key is ready, so the truckers use built-in offline lines."
+            ? "No AI is ready, so the truckers use built-in offline lines."
             : $"Conversations are written by {planned}" + (string.IsNullOrEmpty(last) ? ", using its best writing model." : $". Last used: {last}.");
     }
 
@@ -425,14 +526,16 @@ public sealed class AiSettingsWindow : Window
         if (int.TryParse(_maxUnsolicited.Text, NumberStyles.Integer, inv, out var mu)) _s.MaxUnsolicitedPerHour = Math.Clamp(mu, 0, 120);
         _s.RememberConversations = _remember.IsChecked == true;
         _s.CleanAudio = _clean.IsChecked == true;
-        _s.RadioOutputDevice = _radioOut.SelectedIndex - 1;
-        _s.DispatcherOutputDevice = _dispatchOut.SelectedIndex - 1;
-        _s.AdvisorOutputDevice = _advisorOut.SelectedIndex - 1;
+        // Nothing selected = the saved device isn't plugged in right now: keep the choice.
+        if (_radioOut.SelectedIndex >= 0) _s.RadioOutputDevice = _radioOut.SelectedIndex - 1;
+        if (_dispatchOut.SelectedIndex >= 0) _s.DispatcherOutputDevice = _dispatchOut.SelectedIndex - 1;
+        if (_advisorOut.SelectedIndex >= 0) _s.AdvisorOutputDevice = _advisorOut.SelectedIndex - 1;
         if (_micDevice.SelectedIndex >= 0) _s.MicrophoneDevice = _micDevice.SelectedIndex;
         _s.RadioVolume = (float)_radioVol.Value;
         _s.DispatcherVolume = (float)_dispatchVol.Value;
         _s.AdvisorVolume = (float)_advisorVol.Value;
         _s.GlobalAiEnabled = _enabled.IsChecked == true;
+        if (_router is not null) _s.FreeAiFirst = _freeFirst.IsChecked == true;
         _s.MicrophoneEnabled = _mic.IsChecked == true;
         if (EnumPicker.TryGet(_activity, out RadioActivitySetting a)) _s.RadioActivity = a;
         if (int.TryParse(_maxTokens.Text, NumberStyles.Integer, inv, out var mt)) _s.MaxResponseTokens = Math.Clamp(mt, 32, 1000);
@@ -473,7 +576,7 @@ public sealed class AiSettingsWindow : Window
         var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
-        var tb = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
+        var tb = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 6, 0) };
         Grid.SetColumn(input, 1);
         grid.Children.Add(tb);
         grid.Children.Add(input);

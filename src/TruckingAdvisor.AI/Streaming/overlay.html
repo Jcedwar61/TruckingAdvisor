@@ -314,15 +314,19 @@
 
   let tickerIndex = 0, tickerTimer = null;
   function startTicker() {
-    const cmds = (state && state.commands) || [];
-    const items = cmds.map(c => `<span class="chip mono">${esc(c.command)}</span><span class="desc">${esc(c.description)}</span>`);
+    // Read fresh each time: commands can be switched on and off while the overlay is open.
+    const items = () => {
+    const list = ((state && state.commands) || []).map(c => `<span class="chip mono">${esc(c.command)}</span><span class="desc">${esc(c.description)}</span>`);
     if (state && state.channelPoints && state.channelPoints.enabled && state.channelPoints.reward)
-      items.push(`<span class="chip">Channel Points</span><span class="desc">Redeem “${esc(state.channelPoints.reward)}” with a message</span>`);
+      list.push(`<span class="chip">Channel Points</span><span class="desc">Redeem “${esc(state.channelPoints.reward)}” with a message</span>`);
+      return list;
+    };
     const showItem = () => {
-      if (!items.length) return;
+      const now = items();
+      if (!now.length) return;
       const body = $("tickerBody");
       body.classList.add("out");
-      setTimeout(() => { body.innerHTML = items[tickerIndex++ % items.length]; body.classList.remove("out"); }, 350);
+      setTimeout(() => { body.innerHTML = now[tickerIndex++ % now.length]; body.classList.remove("out"); }, 350);
     };
     if (!tickerTimer) { showItem(); tickerTimer = setInterval(showItem, 6000); }
   }
@@ -353,7 +357,7 @@
   function onLine(l, fromHistory) {
     if (!fromHistory) {
       if (l.kind === "caller") {
-        onAir = true; tick();
+        if (show.has("banner")) { onAir = true; tick(); }   // only the banner's timer ends it again
         current = [{ who: l.handle || l.speaker, text: l.text }];
         const src = l.source === "twitch" ? "TWITCH CHAT" : l.source === "convoy" ? "CONVOY" : "";
         banner(current, src, true, l.channel);
@@ -387,6 +391,7 @@
   // ---- Data ----
   function connect() {
     const es = new EventSource("/events");
+    es.onopen = () => { $("feed").innerHTML = ""; };   // the server sends the recent lines again after a reconnect
     es.addEventListener("state", e => { state = JSON.parse(e.data); render(); });
     es.addEventListener("line", e => onLine(JSON.parse(e.data), false));
     es.addEventListener("history", e => onLine(JSON.parse(e.data), true));

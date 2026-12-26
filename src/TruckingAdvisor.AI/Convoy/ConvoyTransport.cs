@@ -13,6 +13,8 @@ public interface IConvoyTransport
     Task PublishAsync(string payload, CancellationToken cancellationToken);
     /// <summary>Yields each message published to the room (including this PC's own) until cancelled or dropped.</summary>
     IAsyncEnumerable<string> SubscribeAsync(CancellationToken cancellationToken);
+    /// <summary>Called each time the subscription is open. Stays null for a transport that can't tell.</summary>
+    Action? Opened { get => null; set { } }
 }
 
 /// <summary>Thrown when the relay server refuses a message (rate limit, size, outage).</summary>
@@ -30,6 +32,7 @@ public sealed class NtfyConvoyTransport : IConvoyTransport
 {
     private readonly HttpClient _http;
     private readonly string _topicUrl;
+    public Action? Opened { get; set; }
 
     public NtfyConvoyTransport(HttpClient http, string server, string topic)
     {
@@ -60,6 +63,7 @@ public sealed class NtfyConvoyTransport : IConvoyTransport
         using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!resp.IsSuccessStatusCode)
             throw new ConvoyRelayException($"Couldn't join the convoy relay ({(int)resp.StatusCode}).", resp.StatusCode);
+        Opened?.Invoke();
         await using var stream = await resp.Content.ReadAsStreamAsync(ct);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         while (!ct.IsCancellationRequested)

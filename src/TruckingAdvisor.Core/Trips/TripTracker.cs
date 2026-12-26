@@ -17,7 +17,8 @@ namespace TruckingAdvisor.Core.Trips;
 public sealed class TripTracker
 {
     private readonly DriverScoringEngine _scoring;
-    private bool _seenFirstSnapshot;
+    /// <summary>The truck was seen on the road without a job, so a job appearing now really starts now (not a loaded save).</summary>
+    private bool _sawFreeRoam;
     private AtsTelemetrySnapshot? _last;
     private float _baseTruckDamage, _baseTrailerDamage;
     private double _speedSum;
@@ -49,13 +50,14 @@ public sealed class TripTracker
         {
             // An end event was seen right before the connection dropped: close the trip with what we have.
             if (_pendingFinal is { } pending && ActiveTrip is not null && _last is not null) Finish(_last, pending, eventSeen: true);
+            _sawFreeRoam = false;
             _last = null; // don't bridge distance across a disconnect
             _rebaselineOnReconnect = ActiveTrip is not null;
             return;
         }
 
-        bool firstSnapshot = !_seenFirstSnapshot;
-        _seenFirstSnapshot = true;
+        // Main menu / loading screen: the plugin is already active (paused, no game time yet) before a profile is loaded.
+        if (s.IsPaused && !s.JobActive && s.GameTimeMinutes == 0) return;
 
         var previousLive = _lastLive;
         _lastLive = s;
@@ -65,6 +67,7 @@ public sealed class TripTracker
             // job can't be this one. Close the old trip unpaid (as when a job vanishes) and start over.
             _last = null;
             _rebaselineOnReconnect = false;
+            _sawFreeRoam = false;
             if (ActiveTrip is not null) Finish(s, DeliveryState.Cancelled);
             if (s.JobActive) StartTrip(s, startedMidDelivery: true);
             _last = s;
@@ -78,7 +81,8 @@ public sealed class TripTracker
 
         if (ActiveTrip is null)
         {
-            if (s.JobActive) StartTrip(s, startedMidDelivery: firstSnapshot);
+            if (s.JobActive) StartTrip(s, startedMidDelivery: !_sawFreeRoam);
+            else if (!s.IsPaused) _sawFreeRoam = true;
             _last = s;
             return;
         }
@@ -92,6 +96,13 @@ public sealed class TripTracker
             _cancelledBaseline = s.JobCancelledFlag;
             _jobEndedAt = null;
             if (!s.JobActive) { _last = s; return; }
+            if (IsDifferentJob(ActiveTrip, s)) // another profile or save was loaded
+            {
+                Finish(s, DeliveryState.Cancelled);
+                StartTrip(s, startedMidDelivery: true);
+                _last = s;
+                return;
+            }
         }
 
         // The job vanished and a different one appeared without any event: close the old trip first.
@@ -232,7 +243,9 @@ public sealed class TripTracker
         t.AverageSpeedMph = _speedSamples > 0 ? (float)(_speedSum / _speedSamples) : 0f;
         t.AverageMpg = t.FuelUsedGallons > 0.05f ? t.DistanceMiles / t.FuelUsedGallons : 0f;
         t.AddedTruckDamagePercent = MathF.Max(0f, s.OverallTruckDamagePercent - _baseTruckDamage);
-        t.AddedTrailerDamagePercent = MathF.Max(0f, MathF.Max(s.DamageTrailer, s.DamageCargo) * 100f - _baseTrailerDamage);
+        // The plugin zeroes job and trailer data on delivery: keep the last figure seen while the job was running.
+        if (s.JobActive && s.TrailerAttached)
+            t.AddedTrailerDamagePercent = MathF.Max(0f, MathF.Max(s.DamageTrailer, s.DamageCargo) * 100f - _baseTrailerDamage);
         if (string.IsNullOrEmpty(t.Cargo)) t.Cargo = s.CargoName;
         if (t.RecordedRevenue == 0) t.RecordedRevenue = s.JobIncome;
         t.ScoreBreakdown = _scoring.CalculateTripScore(t);
@@ -262,6 +275,7 @@ public sealed class TripTracker
             t.PaidRevenue = Math.Max(0, s.DeliveredRevenue);
             t.GameXp = Math.Max(0, s.DeliveredEarnedXp);
             t.UsedAutoPark = s.DeliveredWithAutoPark;
+            t.AddedTrailerDamagePercent = MathF.Max(t.AddedTrailerDamagePercent, s.DeliveredCargoDamage * 100f - _baseTrailerDamage);
         }
         else if (eventSeen && final == DeliveryState.Cancelled)
         {
@@ -272,6 +286,7 @@ public sealed class TripTracker
             t.DeliveredOnTime = s.GameTimeMinutes <= _deadline;
         t.ScoreBreakdown = _scoring.CalculateTripScore(t);
         ActiveTrip = null;
+        _sawFreeRoam = false;
         StateChanged?.Invoke(this, final);
         TripFinished?.Invoke(this, t);
     }

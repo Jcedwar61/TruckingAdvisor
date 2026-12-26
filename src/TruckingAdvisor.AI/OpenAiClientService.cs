@@ -46,7 +46,7 @@ public sealed class OpenAiClientService : ILlmClient, ISpeechToText, ITextToSpee
         !string.IsNullOrWhiteSpace(_apiKeyProvider());
 
     bool ISpeechToText.IsAvailable => IsAvailable && _settings.MicrophoneEnabled && KeyMayGoTo($"{BaseUrl}/audio/transcriptions");
-    bool ITextToSpeech.IsAvailable => IsAvailable && _settings.VoiceEngine == TruckingAdvisor.Shared.Enums.VoiceEngine.OpenAI && KeyMayGoTo($"{BaseUrl}/audio/speech");
+    bool ITextToSpeech.IsAvailable => IsAvailable && !SpeechEnded && _settings.VoiceEngine == TruckingAdvisor.Shared.Enums.VoiceEngine.OpenAI && KeyMayGoTo($"{BaseUrl}/audio/speech");
 
     private string BaseUrl => _settings.ApiBaseUrl.TrimEnd('/');
 
@@ -82,6 +82,12 @@ public sealed class OpenAiClientService : ILlmClient, ISpeechToText, ITextToSpee
             return usable.Count > 0 ? usable : list.Where(m => !_unusable.Contains(m)).DefaultIfEmpty(list[^1]).ToList();
         }
     }
+
+    /// <summary>
+    /// True once OpenAI has refused every speech model (it ends them on 2027-01-06): the free voices speak then, without
+    /// a doomed request before each line.
+    /// </summary>
+    public bool SpeechEnded { get { lock (_modelLock) return AiModelCatalog.Speech.All(_unusable.Contains); } }
 
     private void MarkUnusable(string model, string why)
     {
@@ -135,7 +141,11 @@ public sealed class OpenAiClientService : ILlmClient, ISpeechToText, ITextToSpee
         var newer = AiModelCatalog.Discover(listed, "gpt-", AiModelCatalog.Conversation.Concat(AiModelCatalog.Chat(AiQuality.Best))
             .Concat(AiModelCatalog.Chat(AiQuality.Economy)).Concat(AiModelCatalog.Chat(AiQuality.Balanced)).ToList(), job);
         lock (_modelLock) newer = newer.Where(m => !_unusable.Contains(m)).ToList();
-        return (job == LlmJobKind.Conversation ? newer.Concat(known) : known.Concat(newer)).Distinct().ToList();
+        // Only models released after the ones we know go first; an older one the account still lists stays a backup.
+        long newestKnown = listed.Where(m => known.Contains(m.Item1, StringComparer.OrdinalIgnoreCase)).Select(m => m.Item2).DefaultIfEmpty(0).Max();
+        var first = job == LlmJobKind.Conversation
+            ? newer.Where(id => listed.Any(m => m.Item1 == id && m.Item2 > newestKnown)).ToList() : new List<string>();
+        return first.Concat(known).Concat(newer).Distinct().ToList();
     }
 
     /// <summary>Puts the model each job will use into the settings (shown in the UI, read by the realtime client).</summary>
@@ -154,13 +164,25 @@ public sealed class OpenAiClientService : ILlmClient, ISpeechToText, ITextToSpee
     public string LastModel(LlmJobKind job) => job == LlmJobKind.Conversation ? _lastConvoModel : _settings.ChatModel;
     private string _lastConvoModel = "";
 
+    private DateTime _lastListTry = DateTime.MinValue;
+
     public async Task<LlmResult?> CompleteAsync(string systemPrompt, string userPrompt, int maxOutputTokens, LlmJobKind job, CancellationToken cancellationToken)
     {
-        if (!IsAvailable) return null;
+        var (result, noModel) = await CompleteOnceAsync(systemPrompt, userPrompt, maxOutputTokens, job, cancellationToken);
+        if (result is not null || !noModel || DateTime.UtcNow - _lastListTry < TimeSpan.FromMinutes(5)) return result;
+        // Every built-in model was refused (retired since this version): ask which ones the key has now, then try those.
+        _lastListTry = DateTime.UtcNow;
+        await RefreshModelsAsync(cancellationToken);
+        return (await CompleteOnceAsync(systemPrompt, userPrompt, maxOutputTokens, job, cancellationToken)).Result;
+    }
+
+    private async Task<(LlmResult? Result, bool NoModel)> CompleteOnceAsync(string systemPrompt, string userPrompt, int maxOutputTokens, LlmJobKind job, CancellationToken cancellationToken)
+    {
+        if (!IsAvailable) return (null, false);
 
         foreach (var model in ChatCandidates(job))
         {
-            for (int attempt = 0; attempt < 3; attempt++)
+            for (int attempt = 0; attempt < 4; attempt++)
             {
                 bool reasoning = AiModelCatalog.IsReasoningModel(model);
                 // Reasoning models count their thinking in this budget; give them room so the reply isn't cut off.
@@ -172,7 +194,7 @@ public sealed class OpenAiClientService : ILlmClient, ISpeechToText, ITextToSpee
                 decimal estimate = ((AiModelCatalog.EstimateTokens(systemPrompt) + AiModelCatalog.EstimateTokens(userPrompt)) * priceIn
                                     + budget * priceOut) / 1_000_000m;
                 using var reservation = _usage.TryReserve(_settings, estimate);
-                if (reservation is null) { LastError = LimitReached; return null; }
+                if (reservation is null) { LastError = LimitReached; return (null, false); }
 
                 var body = new Dictionary<string, object>
                 {
@@ -185,7 +207,9 @@ public sealed class OpenAiClientService : ILlmClient, ISpeechToText, ITextToSpee
                     }
                 };
                 bool NoOption(string o) { lock (_modelLock) return _noOption.Contains((model, o)); }
-                if (reasoning && !NoOption("reasoning_effort")) body["reasoning_effort"] = job == LlmJobKind.Conversation ? "low" : "minimal";
+                // Unknown newer models may not take our first choice: "low" is the one they all have.
+                string effort = NoOption("effort:best") ? "low" : AiModelCatalog.ReasoningEffort(model, job);
+                if (reasoning && !NoOption("reasoning_effort")) body["reasoning_effort"] = effort;
                 if (NoOption("max_completion_tokens")) body["max_tokens"] = body["max_completion_tokens"];
                 if (NoOption("max_completion_tokens")) body.Remove("max_completion_tokens");
 
@@ -201,11 +225,12 @@ public sealed class OpenAiClientService : ILlmClient, ISpeechToText, ITextToSpee
                         // An optional setting this model doesn't take: drop it and ask the same model again.
                         string? option = new[] { "reasoning_effort", "max_completion_tokens", "temperature" }
                             .FirstOrDefault(o => modelProblem.Contains(o, StringComparison.OrdinalIgnoreCase) && !NoOption(o));
+                        if (option == "reasoning_effort" && effort != "low") option = "effort:best";
                         if (option is not null) { lock (_modelLock) _noOption.Add((model, option)); continue; }
                         MarkUnusable(model, modelProblem);
                         goto nextModel;
                     }
-                    return null; // key, credit, network: another model won't help
+                    return (null, false); // key, credit, network: another model won't help
                 }
                 using (resp)
                 {
@@ -229,20 +254,20 @@ public sealed class OpenAiClientService : ILlmClient, ISpeechToText, ITextToSpee
                             goto nextModel;
                         }
                         if (job == LlmJobKind.Conversation) _lastConvoModel = model; else _settings.ChatModel = model;
-                        return new LlmResult(text, new LlmUsage(input, output));
+                        return (new LlmResult(text, new LlmUsage(input, output)), false);
                     }
                     catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException or JsonException)
                     {
                         reservation.CommitEstimate(); // answered (so likely billed) but unreadable: count the estimate
                         LastError = "Unexpected chat response format.";
-                        return null;
+                        return (null, false);
                     }
                 }
             }
         nextModel:;
         }
         LastError = "None of the built-in chat models worked for this API key.";
-        return null;
+        return (null, true);
     }
 
     public async Task<string?> TranscribeAsync(byte[] wavAudio, CancellationToken cancellationToken)
@@ -291,9 +316,10 @@ public sealed class OpenAiClientService : ILlmClient, ISpeechToText, ITextToSpee
     public async Task<byte[]?> SynthesizeAsync(string text, string voiceId, CancellationToken cancellationToken)
     {
         if (!IsAvailable || string.IsNullOrWhiteSpace(text) || !KeyMayGoTo($"{BaseUrl}/audio/speech")) return null;
+        if (SpeechEnded) { LastError = "OpenAI has ended the voices this app used. Pick another voice engine in Settings > Voices."; return null; }
         foreach (var model in Candidates(AiModelCatalog.Speech))
         {
-            string voice = string.IsNullOrWhiteSpace(voiceId) ? "onyx" : voiceId;
+            string voice = AiModelCatalog.OpenAiVoice(voiceId);
             if (model == "tts-1" && !AiModelCatalog.ClassicVoices.Contains(voice)) voice = "onyx";
             // MP3: compact and always complete (streamed WAV can arrive with an unfinished header).
             var body = new { model, input = text, voice, response_format = "mp3" };
@@ -356,6 +382,8 @@ public sealed class OpenAiClientService : ILlmClient, ISpeechToText, ITextToSpee
         {
             // Timed out: the provider may still finish (and bill) it, so charge the estimate.
             if (ex is TaskCanceledException) reservation?.CommitEstimate();
+            // The player keyed up: that's not a failure, and no other AI should be asked instead.
+            if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
             LastError = ex is TaskCanceledException ? "AI request timed out." : "AI request failed (network).";
             return (null, null);
         }
@@ -382,7 +410,7 @@ public sealed class OpenAiClientService : ILlmClient, ISpeechToText, ITextToSpee
         if (status is 401 or 429 or >= 500) return false;
         string b = body.ToLowerInvariant();
         if (status == 404) return true;
-        return b.Contains("model_not_found") || b.Contains("does not exist") || b.Contains("do not have access to") ||
+        return b.Contains("model_not_found") || b.Contains("model not exist") || b.Contains("does not exist") || b.Contains("do not have access to") ||
                b.Contains("does not have access to model") || b.Contains("unsupported_model") || b.Contains("not supported with this model") ||
                b.Contains("unsupported_parameter") || b.Contains("unsupported_value") || b.Contains("\"param\": \"model\"") ||
                b.Contains("\"param\":\"model\"") || b.Contains("deprecated") || b.Contains("has been retired");

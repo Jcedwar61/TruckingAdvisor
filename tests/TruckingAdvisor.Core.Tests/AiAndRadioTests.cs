@@ -236,9 +236,9 @@ public sealed class AiAndRadioTests
         Assert.Equal("https://api.openai.com/v1/chat/completions", handler.Last!.RequestUri!.ToString());
         Assert.Equal("Bearer sk-test", handler.Last.Headers.Authorization!.ToString());
         using var body = JsonDocument.Parse(handler.LastBody!);
-        Assert.Equal("gpt-5-mini", body.RootElement.GetProperty("model").GetString());       // from the built-in list
+        Assert.Equal("gpt-6.1-terra", body.RootElement.GetProperty("model").GetString());       // from the built-in list
         Assert.Equal(600, body.RootElement.GetProperty("max_completion_tokens").GetInt32());   // room to think + reply
-        Assert.Equal("minimal", body.RootElement.GetProperty("reasoning_effort").GetString()); // snappy radio replies
+        Assert.Equal("none", body.RootElement.GetProperty("reasoning_effort").GetString()); // snappy radio replies
         Assert.False(body.RootElement.TryGetProperty("temperature", out _)); // not sent unless set
         Assert.Equal(1, usage.Data.Today.Requests);
         Assert.Equal(0.00014m, usage.Data.Today.EstimatedCostUsd);

@@ -18,7 +18,7 @@ public sealed class DispatcherService
 {
     public delegate Task<bool> SendMessage(string facts, bool important, CancellationToken ct);
 
-    private sealed record Pending(string Key, string Facts, bool Important, DateTimeOffset Created, int TripGeneration);
+    private sealed record Pending(string Key, string Facts, bool Important, DateTimeOffset Created, int TripGeneration, float Damage = 0f);
 
     private readonly AiSettings _settings;
     private readonly SendMessage _send;
@@ -30,7 +30,8 @@ public sealed class DispatcherService
     private int _tripGeneration;
     private DateTimeOffset _lastContact = DateTimeOffset.MinValue;
     private float _damageAtLastNotice;   // only advances once a damage notice is actually delivered
-    private float _damagePendingValue;
+    /// <summary>The message being spoken right now (still in the pending list until it has gone out).</summary>
+    private Pending? _inFlight;
     private bool _restNoticeArmed = true;
     private int _sending;
 
@@ -132,8 +133,7 @@ public sealed class DispatcherService
                 if (trip.AddedTruckDamagePercent < _damageAtLastNotice) _damageAtLastNotice = trip.AddedTruckDamagePercent; // repaired
                 if (trip.AddedTruckDamagePercent - _damageAtLastNotice >= 3f)
                 {
-                    _damagePendingValue = trip.AddedTruckDamagePercent;
-                    Queue("damage", $"The truck has taken about {trip.AddedTruckDamagePercent:F0}% new damage on this trip. Ask if everything is OK; suggest a repair shop if needed.", true);
+                    Queue("damage", $"The truck has taken about {trip.AddedTruckDamagePercent:F0}% new damage on this trip. Ask if everything is OK; suggest a repair shop if needed.", true, trip.AddedTruckDamagePercent);
                 }
             }
 
@@ -175,13 +175,14 @@ public sealed class DispatcherService
         Queue(key, facts, important);
     }
 
-    private void Queue(string key, string facts, bool important)
+    private void Queue(string key, string facts, bool important, float damage = 0f)
     {
         if (_settings.DispatchContact == DispatchContactLevel.Off) return;
         lock (_sync)
         {
+            if (_inFlight?.Key == key && _inFlight.TripGeneration == _tripGeneration) return; // being said right now
             _pending.RemoveAll(p => p.Key == key);
-            _pending.Add(new Pending(key, facts, important, _clock(), _tripGeneration));
+            _pending.Add(new Pending(key, facts, important, _clock(), _tripGeneration, damage));
         }
     }
 
@@ -197,6 +198,7 @@ public sealed class DispatcherService
             next = _pending.OrderByDescending(p => p.Important).ThenBy(p => p.Created).FirstOrDefault();
         }
         if (next is null || Interlocked.CompareExchange(ref _sending, 1, 0) != 0) return;
+        lock (_sync) _inFlight = next;
 
         _ = Task.Run(async () =>
         {
@@ -209,13 +211,20 @@ public sealed class DispatcherService
                         _pending.Remove(next);
                         _lastContact = _clock();
                         // A message from an earlier trip must not count against the current one.
-                        if (next.TripGeneration == _tripGeneration) _deliveredThisTrip.Add(next.Key);
-                        if (next.Key == "damage") _damageAtLastNotice = Math.Max(_damageAtLastNotice, _damagePendingValue);
+                        if (next.TripGeneration == _tripGeneration)
+                        {
+                            _deliveredThisTrip.Add(next.Key);
+                            if (next.Key == "damage") _damageAtLastNotice = Math.Max(_damageAtLastNotice, next.Damage);
+                        }
                     }
                 }
             }
             catch { /* radio problems must never break dispatch logic */ }
-            finally { Interlocked.Exchange(ref _sending, 0); }
+            finally
+            {
+                lock (_sync) _inFlight = null;
+                Interlocked.Exchange(ref _sending, 0);
+            }
         });
     }
 

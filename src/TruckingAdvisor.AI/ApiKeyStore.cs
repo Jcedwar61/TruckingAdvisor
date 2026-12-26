@@ -1,3 +1,4 @@
+using TruckingAdvisor.Shared.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 

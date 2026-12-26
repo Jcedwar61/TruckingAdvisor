@@ -48,13 +48,17 @@ public sealed class LocalVoiceSynthesizer : IDisposable
     public Task EnsureModelAsync()
     {
         if (IsReady) return Task.CompletedTask;
-        if (_download is { IsCompleted: false }) return _download;
+        var kind = _kind;
+        var before = _download is { IsCompleted: false } ? _download : null;
+        if (before is not null && _downloadKind == kind) return before;
+        _downloadKind = kind;
+        var files = Files;
         _download = Task.Run(async () =>
         {
+            if (before is not null) await before; // the other model is still coming in: this one is next
             try
             {
-                var files = Files;
-                AppLog.Info($"Downloading the on-device voice model ({_kind})");
+                AppLog.Info($"Downloading the on-device voice model ({kind})");
                 StatusChanged?.Invoke("Downloading the on-device voice (one time only)...");
                 var done = 0L;
                 long total = files.Sum(f => f.Bytes);
@@ -86,19 +90,29 @@ public sealed class LocalVoiceSynthesizer : IDisposable
         finally { _lock.Release(); }
     });
 
-    private void Reset()
+    private LocalVoiceModelKind _downloadKind;
+
+    /// <summary>Frees the other model's memory, once nobody is speaking with it (freeing it mid-line would crash the app).</summary>
+    private void Reset() => _ = Task.Run(async () =>
     {
-        // Only touched from the UI thread; a line in flight keeps its own reference.
-        var old = _tts;
-        _tts = null;
-        _ = Task.Run(() => old?.Dispose());
-    }
+        await _lock.WaitAsync();
+        try
+        {
+            if (_tts is null || _loadedKind == _kind) return;
+            _tts.Dispose();
+            _tts = null;
+        }
+        finally { _lock.Release(); }
+    });
 
     private OfflineTts Load()
     {
-        if (_tts is not null && _loadedKind == _kind) return _tts;
+        var kind = _kind; // the setting may change while the model loads
+        if (_tts is not null && _loadedKind == kind) return _tts;
+        _tts?.Dispose();
+        _tts = null;
         var cfg = new OfflineTtsConfig();
-        if (_kind == LocalVoiceModelKind.Kokoro)
+        if (kind == LocalVoiceModelKind.Kokoro)
         {
             // Model order matters here: it decides which speaker index is which voice.
             cfg.Model.Kokoro = new OfflineTtsKokoroModelConfig
@@ -127,7 +141,7 @@ public sealed class LocalVoiceSynthesizer : IDisposable
         }
         cfg.Model.Provider = "cpu";
         _tts = new OfflineTts(cfg);
-        _loadedKind = _kind;
+        _loadedKind = kind;
         return _tts;
     }
 
@@ -155,8 +169,13 @@ public sealed class LocalVoiceSynthesizer : IDisposable
 
     public void Dispose()
     {
-        _tts?.Dispose();
-        _lock.Dispose();
+        // Never free the engine under a line that is still being made; the process is ending anyway.
+        if (_lock.Wait(TimeSpan.FromSeconds(2)))
+        {
+            _tts?.Dispose();
+            _tts = null;
+            _lock.Release();
+        }
         _downloader.Dispose();
     }
 }

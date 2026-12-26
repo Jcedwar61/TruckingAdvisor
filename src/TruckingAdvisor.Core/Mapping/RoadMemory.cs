@@ -49,7 +49,8 @@ public sealed class RoadMemory
     private void RecordCore(double x, double z, bool moving)
     {
         float fx = (float)x, fz = (float)z;
-        if (!moving || (fx == 0 && fz == 0)) { EndRun(); _hasLast = false; return; }
+        if (fx == 0 && fz == 0) { EndRun(); _hasLast = false; return; }
+        if (!moving) return; // a stop is not a gap in the road: the line goes on from here (a bigger jump still ends it below)
         if (_hasLast)
         {
             float dx = fx - _lastX, dz = fz - _lastZ, d2 = dx * dx + dz * dz;

@@ -21,8 +21,21 @@ namespace TruckingAdvisor.Audio;
 [SupportedOSPlatform("windows")]
 public sealed class WindowsAudioSink : IAudioSink
 {
-    private static readonly HashSet<string> FemaleVoices = new(StringComparer.OrdinalIgnoreCase)
-        { "nova", "shimmer", "coral", "sage", "alloy", "ballad", "marin" };
+    private static readonly string[] FemaleNames =
+        { "Ana", "Aria", "Ava", "Emma", "Jenny", "Libby", "Maisie", "Michelle", "Molly", "Natasha", "Sonia" };
+
+    /// <summary>True for a woman's Microsoft neural voice ("en-US-AriaNeural|-38%").</summary>
+    internal static bool IsFemale(string? neuralVoice) =>
+        neuralVoice is not null && FemaleNames.Any(n => neuralVoice.Contains("-" + n + "Neural", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The on-device voice for a line. "coral" is a man among the truckers but also the dispatcher's voice id, and the
+    /// dispatcher is a woman (her neural voice says so).
+    /// </summary>
+    internal static int LocalSpeaker(AudioItem item, VoiceEngine engine) =>
+        string.Equals(item.VoiceId, "coral", StringComparison.OrdinalIgnoreCase) && IsFemale(item.NeuralVoice)
+            ? engine == VoiceEngine.LocalKokoro ? 9 : 1
+            : LocalSpeaker(item.VoiceId, engine);
 
     /// <summary>Accessibility option: skip static, filtering and clicks.</summary>
     public bool CleanAudio { get; set; }
@@ -112,7 +125,7 @@ public sealed class WindowsAudioSink : IAudioSink
                 // the line lands at the intended pace instead of getting faster the deeper the voice is.
                 float pitch = PitchFactor(item.NeuralVoice ?? DefaultNeuralVoice);
                 float speed = Math.Clamp(LocalSpeed(localRate) / pitch, 0.6f, 1.4f);
-                var (s, r) = await Local.SynthesizeAsync(item.Text, LocalSpeaker(item.VoiceId, Engine), speed, ct);
+                var (s, r) = await Local.SynthesizeAsync(item.Text, LocalSpeaker(item, Engine), speed, ct);
                 s = Normalize(PitchShift(s, r, pitch));
                 if (s.Length > 0) return (s, r, "On-device voice");
                 Problem("The on-device voice returned no audio; using a free voice instead.");
@@ -251,6 +264,7 @@ public sealed class WindowsAudioSink : IAudioSink
         };
         using var reg = cancellationToken.Register(() => output.Stop());
         output.Play();
+        if (cancellationToken.IsCancellationRequested) output.Stop(); // cancelled just before Play: the Stop above did nothing
         await done.Task;
         cancellationToken.ThrowIfCancellationRequested();
     }
@@ -409,7 +423,7 @@ public sealed class WindowsAudioSink : IAudioSink
         using var synth = new SpeechSynthesizer();
         try
         {
-            synth.SelectVoiceByHints(voiceId is not null && FemaleVoices.Contains(voiceId) ? VoiceGender.Female : VoiceGender.Male);
+            synth.SelectVoiceByHints(IsFemale(voiceId) ? VoiceGender.Female : VoiceGender.Male);
         }
         catch { /* keep default voice */ }
         synth.Rate = WindowsRate(rateSpec, pitchFactor, WindowsVoiceRate);

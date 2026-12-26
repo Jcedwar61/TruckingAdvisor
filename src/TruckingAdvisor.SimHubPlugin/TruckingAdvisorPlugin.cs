@@ -98,7 +98,7 @@ namespace TruckingAdvisor.SimHubPlugin
         {
             try
             {
-                var request = (HttpWebRequest)WebRequest.Create($"http://localhost:{_port}/simhub/dash.json");
+                var request = (HttpWebRequest)WebRequest.Create($"http://127.0.0.1:{_port}/simhub/dash.json");
                 request.Timeout = 1500;
                 request.ReadWriteTimeout = 1500;
                 request.Proxy = null;
@@ -144,6 +144,7 @@ namespace TruckingAdvisor.SimHubPlugin
         {
             if (_previous.Count == 0) return;
             var screens = Screens().ToDictionary(s => s.Info.Key, StringComparer.Ordinal);
+            bool changed = false;
             foreach (var kv in _previous.ToList())
             {
                 if (!screens.TryGetValue(kv.Key, out var s)) continue; // unplugged: try again next time
@@ -153,7 +154,9 @@ namespace TruckingAdvisor.SimHubPlugin
                     Log($"{s.Info.Name}: back to {kv.Value}.");
                 }
                 _previous.Remove(kv.Key);
+                changed = true;
             }
+            if (!changed) return; // only unplugged screens left: don't write SimHub's settings every 2 seconds
             SaveState();
             SaveDeviceSettings();
         }

@@ -103,7 +103,13 @@ public sealed partial class MainDashboardViewModel : INotifyPropertyChanged, IDi
     public AtsTelemetrySnapshot CurrentTelemetry
     {
         get => _current;
-        private set { _current = value; RaiseAll(); }
+        private set
+        {
+            _current = value;
+            if (!value.JobActive) _lastNavigationMiles = 0;
+            else if (value.NavigationDistanceRemainingMiles > 0) _lastNavigationMiles = value.NavigationDistanceRemainingMiles;
+            RaiseAll();
+        }
     }
 
     public string ConnectionStatusText => _current.ConnectionState switch
@@ -119,13 +125,13 @@ public sealed partial class MainDashboardViewModel : INotifyPropertyChanged, IDi
     public string SpeedLimitText => _current.SpeedLimitMph > 0 ? $"LIMIT {Units.Speed(_current.SpeedLimitMph):F0} {Units.SpeedUnit}" : "LIMIT --";
     public bool IsSpeeding => _current.SpeedLimitMph > 0 && _current.SpeedMph >= _current.SpeedLimitMph + 1;
     public string RpmText => _current.EngineRpm > 0 ? $"{_current.EngineRpm:F0} RPM" : "-- RPM";
-    public string GearText => _current.DisplayedGear switch { 0 => "GEAR N", < 0 => $"GEAR R{-_current.DisplayedGear}", var g => $"GEAR {g}" };
+    public string GearText => !HasData ? "GEAR --" : _current.DisplayedGear switch { 0 => "GEAR N", < 0 => $"GEAR R{-_current.DisplayedGear}", var g => $"GEAR {g}" };
     public string FuelText => _current.HasFuelCapacity ? $"{_current.FuelPercent:F0}%" : "--";
     public string RangeText => _current.EstimatedRangeMiles > 0 ? $"RANGE {Units.DistText(_current.EstimatedRangeMiles).ToUpperInvariant()}" : "RANGE --";
     public string MpgText => _current.HasFuelEconomy ? $"AVG {Units.EconomyText(_current.AverageMpg)}" : $"AVG -- {Units.EconomyUnit}";
     public string AirText => _current.AirPressurePsi > 0 ? $"AIR {Units.PressureText(_current.AirPressurePsi)}" : "AIR --";
     public string EngineTempText => _current.WaterTempFahrenheit > 0 && (_current.IsLive || _current.IsDemoData) ? $"WATER {Units.TempText(_current.WaterTempFahrenheit)}" : "WATER --";
-    public string CruiseText => _current.CruiseControlOn ? $"CRUISE {Units.Speed(_current.CruiseControlSpeedMph):F0}" : "CRUISE OFF";
+    public string CruiseText => !HasData ? "CRUISE --" : _current.CruiseControlOn ? $"CRUISE {Units.Speed(_current.CruiseControlSpeedMph):F0}" : "CRUISE OFF";
     public string GameTimeText => _current.GameTimeMinutes > 0 ? _current.FormattedGameTime : "--:--";
     public string RestText =>
         (_current.HasRestData ? $"Rest due in {_current.NextRestStopGameMinutes / 60}h {_current.NextRestStopGameMinutes % 60:D2}m (game time)" : "Rest data unavailable")
@@ -140,8 +146,10 @@ public sealed partial class MainDashboardViewModel : INotifyPropertyChanged, IDi
     public string RemainingText => _current.JobActive && _current.NavigationDistanceRemainingMiles > 0
         ? $"{Units.DistText(_current.NavigationDistanceRemainingMiles)} remaining, ETA {(int)(_current.NavigationTimeRemainingMinutes / 60)}h {(int)_current.NavigationTimeRemainingMinutes % 60:D2}m (navigation)"
         : string.Empty;
-    public double TripProgressPercent => _current.JobActive && _current.PlannedDistanceMiles > 0
-        ? Math.Clamp(100.0 * (1 - _current.NavigationDistanceRemainingMiles / _current.PlannedDistanceMiles), 0, 100) : 0;
+    /// <summary>The last distance the game's navigation reported on this job (0 = none yet, so the progress isn't known).</summary>
+    private double _lastNavigationMiles;
+    public double TripProgressPercent => _current.JobActive && _current.PlannedDistanceMiles > 0 && _lastNavigationMiles > 0
+        ? Math.Clamp(100.0 * (1 - _lastNavigationMiles / _current.PlannedDistanceMiles), 0, 100) : 0;
     public string TripStateText => _trips.ActiveTrip is { } t
         ? $"{t.State}{(t.StartedMidDelivery ? " (started mid-delivery)" : "")}" : "No trip";
 
@@ -161,7 +169,7 @@ public sealed partial class MainDashboardViewModel : INotifyPropertyChanged, IDi
     public string PartnerText => _radio.ActivePartner is { } p
         ? $"LAST HEARD: {p.Handle.ToUpperInvariant()} ({p.Truck} • {Spaced(p.Relationship.ToString())})"
         : "Simulated CB radio - voices are app characters, not real nearby trucks";
-    public string AiStatusText => _radio.AiAvailable ? $"AI: ON ({_aiSettings.ChatModel})" : "AI: OFF (offline radio lines)";
+    public string AiStatusText => _radio.AiAvailable ? $"AI: ON ({_radio.AiModel})" : "AI: OFF (offline radio lines)";
     public string RadioNotice { get => _radioNotice; private set { _radioNotice = value; Raise(); } }
     /// <summary>Shows a short message under the radio (call on the UI thread).</summary>
     public void ShowNotice(string message) => RadioNotice = message;
@@ -197,10 +205,14 @@ public sealed partial class MainDashboardViewModel : INotifyPropertyChanged, IDi
 
     // ---- Telemetry path (background thread) ----
 
+    /// <summary>The game was connected in this session, so the career may have changed.</summary>
+    private volatile bool _drove;
+
     private void OnTelemetryUpdated(object? sender, AtsTelemetrySnapshot snapshot)
     {
         ApplyUnits(snapshot.GameId);
         if (snapshot.IsDemoData) SeedDemoHistoryOnce();
+        else if (snapshot.IsLive) { RemoveDemoHistory(); _drove = true; }
         // A disconnect publishes a mostly empty snapshot: nothing to coach, and the speed change across
         // the gap (live -> empty -> live) is not acceleration or braking.
         bool hasData = snapshot.IsLive || snapshot.IsDemoData;
@@ -271,7 +283,7 @@ public sealed partial class MainDashboardViewModel : INotifyPropertyChanged, IDi
             "High" => AudioPriority.High,
             _ => AudioPriority.Normal
         };
-        if (incident.IncidentType == "HarshBraking") AchievementManager.OnHarshBraking(Career);
+        if (incident.IncidentType == "HarshBraking" && !_telemetry.LatestSnapshot.IsDemoData) AchievementManager.OnHarshBraking(Career);
         // The onboard co-driver words it in the chosen personality (or stays quiet in Minimal mode).
         if (CoDriverPhrase(incident) is { } spoken)
             _audio.EnqueueAnnouncement(spoken, priority, "advisor");
@@ -355,6 +367,8 @@ public sealed partial class MainDashboardViewModel : INotifyPropertyChanged, IDi
     public void Dispose()
     {
         SaveMapMemories();
+        // Streaks and "miles since harsh braking" also change between deliveries.
+        if (_drove && !_demoHistoryShown) SafeDb(db => db.SaveCareer(Career));
         _cts.Cancel();
         _telemetry.TelemetryUpdated -= OnTelemetryUpdated;
         _analyzer.IncidentDetected -= OnIncidentDetected;

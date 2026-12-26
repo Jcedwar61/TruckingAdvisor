@@ -80,10 +80,9 @@ public sealed class GradeMemory
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             string json;
             lock (_sync) json = JsonSerializer.Serialize(this); // not while Record is adding cells
-            File.WriteAllText(path, json);
+            TruckingAdvisor.Shared.Diagnostics.AtomicFile.Write(path, json);
         }
         catch { /* best effort */ }
     }

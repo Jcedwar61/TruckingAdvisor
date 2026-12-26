@@ -59,10 +59,22 @@ public sealed partial class CBRadioService : ICBRadioService
     public int ActiveChannel { get; private set; } = 19;
     public HalfDuplexCollisionPolicy CollisionPolicy { get; set; } = HalfDuplexCollisionPolicy.InterruptSpeaker;
     public TruckerPersonality? ActivePartner { get; private set; }
+    private DateTimeOffset _activePartnerAt;
+
+    /// <summary>The voice now on the air: an answer without a name goes to them.</summary>
+    private void SetActivePartner(TruckerPersonality t)
+    {
+        ActivePartner = t;
+        _activePartnerAt = Clock();
+    }
     public IReadOnlyList<TruckerPersonality> Roster { get { lock (_roster) return _roster.ToArray(); } }
     /// <summary>How many of the roster are regulars, so the radio knows which ones are still newcomers.</summary>
     public int RegularCount { get; init; } = PersonalityCatalog.CreateDefaultRoster().Count;
     public bool AiAvailable => _llm?.IsAvailable == true;
+
+    /// <summary>Who answers the player ("Gemini gemini-flash-lite-latest"): the last one used, or the one that's next.</summary>
+    public string AiModel => _llm is not LlmRouter r ? _settings.ChatModel
+        : r.LastUsed(LlmJob.Reply) is { Length: > 0 } used ? used : r.Planned(LlmJob.Reply);
     /// <summary>How long the truck has been parked (set by the dashboard); enables truck-stop talk.</summary>
     public TimeSpan ParkedFor { get; set; }
     /// <summary>Random pause before an AI reply, so it doesn't answer instantly like a machine.</summary>
@@ -142,7 +154,7 @@ public sealed partial class CBRadioService : ICBRadioService
             _txVersion++;
             _audio.IsRadioChannelBusy = true;
             SetState(CBRadioState.PlayerTransmitting);
-            ArmWatchdog(_txVersion);
+            ArmWatchdog(_txVersion, LongestTransmission); // the player may hold the key for a while
         }
     }
 
@@ -150,6 +162,7 @@ public sealed partial class CBRadioService : ICBRadioService
     {
         if (CurrentState != CBRadioState.PlayerTransmitting) return;
         TransitionTo(CBRadioState.ProcessingSpeech);
+        RearmWatchdog();
 
         // Realtime speech-to-speech: the same session hears the player and answers in voice.
         if (RealtimeReady && ActiveChannel != EmergencyChannel)
@@ -207,6 +220,7 @@ public sealed partial class CBRadioService : ICBRadioService
             return;
         }
         TransitionTo(CBRadioState.ProcessingSpeech);
+        RearmWatchdog();
         await RespondAsync(playerTranscript.Trim(), cancellationToken);
     }
 
@@ -246,6 +260,7 @@ public sealed partial class CBRadioService : ICBRadioService
                 if (decision != RelayDecision.AnswerLocally) return;
             }
             TransitionTo(CBRadioState.GeneratingResponse);
+            ArmWatchdog(version);
 
             if (channel == DispatchChannel)
             {
@@ -263,7 +278,7 @@ public sealed partial class CBRadioService : ICBRadioService
             else
             {
                 var partner = PickPartner(playerText);
-                ActivePartner = partner;
+                SetActivePartner(partner);
                 string prompt = TruckerPrompt(partner, snapshot, channel);
                 var (rtText, rtWav) = await RealtimeReplyAsync(rt, prompt, partner.VoiceId, ct);
                 string reply = rtText ?? await GenerateAsync(prompt, playerText, ct, MaxTokensForMode())
@@ -315,7 +330,7 @@ public sealed partial class CBRadioService : ICBRadioService
                 "Say whatever is on your mind in your own voice, as long as you like, even a story about your own past or a gripe about the road.)",
                 cancellationToken, MaxTokensForMode())
                 ?? OfflineEncounterLine(snapshot, trucker);
-            ActivePartner = trucker;
+            SetActivePartner(trucker);
             await SpeakAsync(trucker.FullName, trucker.Handle, line, trucker.VoiceId, AudioPriority.Low, ActiveChannel, cancellationToken, chatterVersion: version);
         }
         catch (OperationCanceledException) { }
@@ -347,6 +362,7 @@ public sealed partial class CBRadioService : ICBRadioService
                 b = _roster[j];
             }
             if (!TryChatterState(CBRadioState.PlayingTransmission, version)) return;
+            ArmWatchdog(version);
             await RunConversationAsync(a, b, snapshot, DescribeBanterTopic(a, b), version, cancellationToken);
         }
         catch (OperationCanceledException) { }
@@ -414,16 +430,16 @@ public sealed partial class CBRadioService : ICBRadioService
                 if (exchange + 1 < max && _llm?.IsAvailable == true)
                 {
                     var (nextTask, nextOpener) = TruckerConversation.Continue(voices, lines[^1].Handle, exchange + 1, max);
-                    pending = Write(nextTask, nextOpener, spoken.Concat(lines).Select(l => new RadioTurn(l.Handle, l.Text, channel)).ToList());
+                    pending = Write(nextTask, nextOpener, lines.Select(l => new RadioTurn(l.Handle, l.Text, channel)).ToList()); // lines already spoken are in RecentTurns
                 }
                 foreach (var line in lines)
                 {
                     var speaker = voices.FirstOrDefault(v => v.Handle == line.Handle) ?? a;
-                    ArmWatchdog(version);
+                    ct.ThrowIfCancellationRequested();
+                    SetActivePartner(speaker); // before they speak: a player who cuts in is talking to them
                     await SpeakAsync(speaker.FullName, speaker.Handle, line.Text, speaker.VoiceId, AudioPriority.Low, channel, ct, chatterVersion: version);
                     ct.ThrowIfCancellationRequested();
                     spoken.Add(line);
-                    ActivePartner = speaker; // if the player answers without a name, the last voice answers back
                 }
                 if (!ChatterAllowed() || ct.IsCancellationRequested) break;
                 await PauseAsync(ct); // the little gap before someone keys up again
@@ -471,6 +487,7 @@ public sealed partial class CBRadioService : ICBRadioService
         try
         {
             if (!TryChatterState(CBRadioState.PlayingTransmission, version)) return;
+            ArmWatchdog(version);
             var voices = new List<TruckerPersonality> { other, replier };
             string system = TruckerConversation.System(voices, _company, _telemetry(), RecentTurns(), ActiveChannel, _settings.Rating);
             string? raw = await GenerateAsync(system, TruckerConversation.CrossTalk(replier, other, _company.DisplayHandle, playerLine, replyLine),
@@ -480,9 +497,9 @@ public sealed partial class CBRadioService : ICBRadioService
             foreach (var line in lines.Take(3))
             {
                 var speaker = voices.First(v => v.Handle == line.Handle);
-                ArmWatchdog(version);
+                chatterToken.ThrowIfCancellationRequested();
+                SetActivePartner(speaker);
                 await SpeakAsync(speaker.FullName, speaker.Handle, line.Text, speaker.VoiceId, AudioPriority.Low, ActiveChannel, chatterToken, chatterVersion: version);
-                ActivePartner = speaker;
             }
         }
         catch (OperationCanceledException) { }
@@ -542,6 +559,7 @@ public sealed partial class CBRadioService : ICBRadioService
             if (!important && IsQuietPeriod) return true; // the driver asked for quiet: drop routine calls
             if (!important && !TryConsumeUnsolicited()) return true; // over the hourly cap: drop quietly
             if (!TryChatterState(CBRadioState.IncomingTransmission, version)) return false;
+            ArmWatchdog(version);
             string line = await GenerateAsync(
                 ContextBuilder.BuildDispatcherSystemPrompt(_company, _telemetry(), RecentTurns(), _settings.Rating),
                 $"(Make one short call to your driver, starting by hailing them, to tell them: {facts})", ct)
@@ -657,6 +675,9 @@ public sealed partial class CBRadioService : ICBRadioService
     private async Task SpeakAsync(string speaker, string handle, string text, string voiceId, AudioPriority priority, int channel, CancellationToken ct, int? chatterVersion = null, byte[]? preparedWav = null, string? neuralVoice = null)
     {
         ct.ThrowIfCancellationRequested();
+        int version;
+        lock (_stateLock) version = chatterVersion ?? _txVersion;
+        ArmWatchdog(version);
         byte[]? wav = preparedWav;
         if (wav is null && _tts?.IsAvailable == true)
             wav = await _tts.SynthesizeAsync(text, voiceId, ct);
@@ -670,6 +691,8 @@ public sealed partial class CBRadioService : ICBRadioService
             TransitionTo(CBRadioState.PlayingAiResponse);
         }
         Say(speaker, handle, text, channel);
+        // The line itself takes time (the slowed-down free voices speak about 10 characters a second).
+        ArmWatchdog(version, TimeSpan.FromSeconds(text.Length / 8.0));
         // Wait until the voice has actually finished, so the radio isn't "idle" while someone is talking.
         // Without OpenAI audio, the sink speaks Text with a Windows voice.
         await _audio.EnqueueAndWaitAsync(
@@ -711,7 +734,7 @@ public sealed partial class CBRadioService : ICBRadioService
         {
             var named = _roster.FirstOrDefault(t => playerText.Contains(t.Handle, StringComparison.OrdinalIgnoreCase));
             if (named is not null) return named;
-            if (ActivePartner is { LastSpokenAt: { } last } current && DateTimeOffset.UtcNow - last < TimeSpan.FromMinutes(10))
+            if (ActivePartner is { } current && _roster.Contains(current) && Clock() - _activePartnerAt < TimeSpan.FromMinutes(10))
                 return current;
             return _roster[_random.Next(_roster.Count)];
         }
@@ -830,7 +853,6 @@ public sealed partial class CBRadioService : ICBRadioService
         }
     }
 
-    /// <summary>Goes idle only if no newer transmission has started since <paramref name="version"/>.</summary>
     /// <summary>
     /// How long a call may hold the radio before it is released. Rendering a long line on a slow machine, or a
     /// stalled network request, can outlast this; without it the radio stays "receiving" for good and every
@@ -838,11 +860,16 @@ public sealed partial class CBRadioService : ICBRadioService
     /// </summary>
     public TimeSpan CallWatchdog { get; set; } = TimeSpan.FromSeconds(45);
 
+    /// <summary>Extra time a key-down gets before the watchdog lets go (the recorder keeps the first 30 s).</summary>
+    private static readonly TimeSpan LongestTransmission = TimeSpan.FromSeconds(75);
+
+    /// <summary>Goes idle only if no newer transmission has started since <paramref name="version"/>.</summary>
     private void ReturnToIdleIfCurrent(int version)
     {
         lock (_stateLock)
         {
             if (version != _txVersion) return;
+            Interlocked.Increment(ref _watchdogSeq); // this call is over: its timer must not cut the next one
             _audio.IsRadioChannelBusy = false;
             SetState(CBRadioState.RadioIdle);
         }
@@ -855,12 +882,12 @@ public sealed partial class CBRadioService : ICBRadioService
     /// replaces the previous one (a heartbeat), so a long conversation that re-arms before every line is only
     /// released if one line stalls, never by a timer left over from an earlier call.
     /// </summary>
-    private void ArmWatchdog(int version)
+    private void ArmWatchdog(int version, TimeSpan extra = default)
     {
         if (CallWatchdog <= TimeSpan.Zero) return;
         int seq = Interlocked.Increment(ref _watchdogSeq);
         var token = _watchdogCts;
-        _ = Task.Delay(CallWatchdog, token.Token).ContinueWith(t =>
+        _ = Task.Delay(CallWatchdog + extra, token.Token).ContinueWith(t =>
         {
             if (t.IsCanceled) return;
             bool released = false;
@@ -877,10 +904,18 @@ public sealed partial class CBRadioService : ICBRadioService
         }, TaskScheduler.Default);
     }
 
+    private void RearmWatchdog()
+    {
+        int version;
+        lock (_stateLock) version = _txVersion;
+        ArmWatchdog(version);
+    }
+
     private void ReturnToIdle()
     {
         lock (_stateLock)
         {
+            Interlocked.Increment(ref _watchdogSeq);
             _audio.IsRadioChannelBusy = false;
             SetState(CBRadioState.RadioIdle);
         }

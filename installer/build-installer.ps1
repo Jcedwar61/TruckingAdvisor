@@ -1,8 +1,9 @@
 # Builds publish\bin\TruckingAdvisor.exe and publish\TruckingAdvisor-Setup-<version>.exe on Windows.
 # Needs the .NET 8 SDK and NSIS 3 (winget install NSIS.NSIS, or choco install nsis).
-param([string]$Version = "2.5.0")
+param([string]$Version = "")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+if (-not $Version) { $Version = ([xml](Get-Content "$root/src/TruckingAdvisor.UI/TruckingAdvisor.UI.csproj")).SelectSingleNode("//Version").InnerText }
 Push-Location $root
 try {
   dotnet publish src/TruckingAdvisor.UI/TruckingAdvisor.UI.csproj -c Release -r win-x64 --self-contained true `

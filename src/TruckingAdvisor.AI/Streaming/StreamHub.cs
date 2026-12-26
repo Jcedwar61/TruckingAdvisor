@@ -20,7 +20,7 @@ public sealed class StreamHub : IAsyncDisposable
     private readonly Func<StreamSettings, string, IConvoyTransport> _transportFactory;
     private readonly ViewerCallGate _gate;
     private readonly Channel<CallerRequest> _calls = Channel.CreateBounded<CallerRequest>(
-        new BoundedChannelOptions(3) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
+        new BoundedChannelOptions(3) { FullMode = BoundedChannelFullMode.Wait /* TryWrite says false when full; DropWrite wouldn't */, SingleReader = true });
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _applyLock = new(1, 1);
     private readonly Queue<string> _announced = new();

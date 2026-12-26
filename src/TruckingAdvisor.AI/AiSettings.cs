@@ -1,3 +1,4 @@
+using TruckingAdvisor.Shared.Diagnostics;
 using TruckingAdvisor.Shared.Enums;
 using System.Text.Json;
 
@@ -12,7 +13,18 @@ public enum AiLlmProvider
     /// <summary>DeepSeek (its own key; OpenAI-compatible API). Used for trucker conversations when it has a key.</summary>
     DeepSeek,
     /// <summary>ElevenLabs voices (its own key; only ever sent to api.elevenlabs.io). Not a chat provider.</summary>
-    ElevenLabs
+    ElevenLabs,
+    // Free AI services (see FreeAiCatalog). Each has its own key, except Ollama and LM Studio, which run on this PC.
+    Gemini,
+    Groq,
+    OpenRouter,
+    Ollama,
+    Cloudflare,
+    Nvidia,
+    Zai,
+    Cohere,
+    SambaNova,
+    LmStudio
 }
 
 /// <summary>How the AI voices on the radio talk.</summary>
@@ -48,6 +60,14 @@ public sealed class AiSettings
     public RadioRating Rating { get; set; } = RadioRating.RRated;
     /// <summary>Who writes the truckers' conversations among themselves.</summary>
     public ConversationWriter ConversationWriter { get; set; } = ConversationWriter.Automatic;
+    /// <summary>Use a free AI service first when one is set up, and the paid ones as backup. Off = the other way round.</summary>
+    public bool FreeAiFirst { get; set; } = true;
+    /// <summary>Use AI models from Ollama on this PC (needs no key, so it's switched on here).</summary>
+    public bool OllamaEnabled { get; set; }
+    /// <summary>The same for LM Studio's local server.</summary>
+    public bool LmStudioEnabled { get; set; }
+    /// <summary>Cloudflare's address contains the account's id (not a secret; the API token is stored like the other keys).</summary>
+    public string CloudflareAccountId { get; set; } = string.Empty;
     public string DeepSeekBaseUrl { get; set; } = "https://api.deepseek.com";
     /// <summary>DeepSeek prices for the cost estimate (USD per 1M tokens; 0 = built-in estimate).</summary>
     public decimal DeepSeekInputPricePerMillionTokens { get; set; }
@@ -59,7 +79,7 @@ public sealed class AiSettings
     public AiQuality Quality { get; set; } = AiQuality.Balanced;
     // The model names below are filled in by the app (the working model from the built-in list), for display and
     // for the realtime client. Values from older settings files are ignored.
-    public string ChatModel { get; set; } = "gpt-5-mini";
+    public string ChatModel { get; set; } = "gpt-6.1-terra";
     public string SpeechToTextModel { get; set; } = "gpt-4o-mini-transcribe";
     public string TextToSpeechModel { get; set; } = "gpt-4o-mini-tts";
     /// <summary>When false, AI voices use free Windows voices instead of OpenAI TTS (cheaper).</summary>
@@ -110,7 +130,7 @@ public sealed class AiSettings
     public bool OfflineSpeechRecognition { get; set; } = true;
     /// <summary>Modular = transcribe -> chat -> voice. Realtime = one OpenAI realtime speech-to-speech session.</summary>
     public VoicePipeline VoicePipeline { get; set; } = VoicePipeline.Modular;
-    public string RealtimeModel { get; set; } = "gpt-realtime-mini";
+    public string RealtimeModel { get; set; } = "gpt-realtime-2.1-mini";
     /// <summary>Keep short memories of conversations so truckers remember you. Off = nothing is stored.</summary>
     public bool RememberConversations { get; set; } = true;
     public TruckingAdvisor.Shared.Enums.CoDriverPersonality CoDriver { get; set; } = TruckingAdvisor.Shared.Enums.CoDriverPersonality.Friendly;
@@ -228,7 +248,7 @@ public sealed class AiSettings
             AiLlmProvider.OpenAICompatible => TryUri(string.IsNullOrWhiteSpace(CustomChatEndpoint) ? ApiBaseUrl : CustomChatEndpoint),
             AiLlmProvider.DeepSeek => TryUri(string.IsNullOrWhiteSpace(DeepSeekBaseUrl) ? "https://api.deepseek.com" : DeepSeekBaseUrl),
             AiLlmProvider.ElevenLabs => TryUri(ElevenLabsClient.ApiBase),
-            _ => null
+            _ => TryUri(FreeAiCatalog.Find(provider)?.BaseUrl)
         };
         return IsSecureEndpoint(u) ? u : null;
     }
@@ -242,35 +262,6 @@ public sealed class AiSettings
     }
 
     private static int DefaultPort(Uri u) => u.IsDefaultPort ? (u.Scheme is "https" or "wss" ? 443 : 80) : u.Port;
-}
-
-/// <summary>Writes a file so a crash never leaves it half-written: write a temp file, then swap it in.</summary>
-internal static class AtomicFile
-{
-    public static void Write(string path, byte[] bytes, bool keepBackup = false)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        string tmp = path + ".tmp";
-        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-        {
-            fs.Write(bytes, 0, bytes.Length);
-            fs.Flush(flushToDisk: true);
-        }
-        if (keepBackup && File.Exists(path))
-        {
-            try
-            {
-                File.Replace(tmp, path, path + ".bak", ignoreMetadataErrors: true);
-                return;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-            {
-                // Fall through to a plain move (some file systems / AV tools refuse Replace).
-                try { File.Copy(path, path + ".bak", overwrite: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            }
-        }
-        File.Move(tmp, path, overwrite: true);
-    }
 }
 
 public enum RadioActivitySetting { Off, Quiet, Normal, Busy, VeryBusy }

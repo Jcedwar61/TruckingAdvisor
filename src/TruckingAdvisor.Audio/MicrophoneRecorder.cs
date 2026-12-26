@@ -36,6 +36,13 @@ public sealed class MicrophoneRecorder : IDisposable
     public int DeviceNumber { get; set; }
     /// <summary>Keep the device open between transmissions (pre-roll). Off = open only while talking.</summary>
     public bool KeepReady { get; set; } = true;
+    /// <summary>Tests: a shorter limit than <see cref="MaxDuration"/>.</summary>
+    internal TimeSpan Limit { get; init; } = MaxDuration;
+    /// <summary>A recording that ended by itself (time limit, microphone unplugged), kept until the key is released.</summary>
+    private byte[]? _finished;
+    private bool _closeWhenDone;
+    /// <summary>True when <see cref="StopAsync"/> has something to give, also after the time limit.</summary>
+    public bool HasRecording { get { lock (_sync) return _recording is not null || _finished is not null; } }
     public bool IsRecording { get { lock (_sync) return _recording is not null; } }
     /// <summary>Peak level 0..1 of the last block, for the mic meter.</summary>
     public float Level { get; private set; }
@@ -47,13 +54,17 @@ public sealed class MicrophoneRecorder : IDisposable
     public void EnsureReady()
     {
         if (!KeepReady) { lock (_sync) if (_recording is null) CloseDevice(); return; }
-        lock (_sync) OpenDevice();
+        lock (_sync) { _closeWhenDone = false; OpenDevice(); }
     }
 
     /// <summary>Closes the device (mic turned off). A recording in progress is finished first.</summary>
     public void Close()
     {
-        lock (_sync) if (_recording is null) CloseDevice();
+        lock (_sync)
+        {
+            if (_recording is null) CloseDevice();
+            else _closeWhenDone = true;
+        }
     }
 
     public void Start()
@@ -61,6 +72,8 @@ public sealed class MicrophoneRecorder : IDisposable
         lock (_sync)
         {
             if (_recording is not null) return;
+            _finished = null;
+            _closeWhenDone = false;
             OpenDevice();
             _recording = new MemoryStream();
             // Pre-roll: the last half second before the key went down.
@@ -81,7 +94,12 @@ public sealed class MicrophoneRecorder : IDisposable
     {
         lock (_sync)
         {
-            if (_recording is null || _done is null) return Task.FromResult(Array.Empty<byte>());
+            if (_recording is null || _done is null)
+            {
+                var clip = _finished ?? Array.Empty<byte>();
+                _finished = null;
+                return Task.FromResult(clip);
+            }
             _stopAt ??= DateTime.UtcNow + Tail;
             var task = _done.Task;
             // If the device stalls, don't wait forever. Only this recording: a new one may have started
@@ -146,7 +164,7 @@ public sealed class MicrophoneRecorder : IDisposable
             {
                 _recording.Write(e.Buffer, 0, e.BytesRecorded);
                 var now = DateTime.UtcNow;
-                if ((_stopAt is { } stop && now >= stop) || now - _startedAt > MaxDuration) Finish();
+                if ((_stopAt is { } stop && now >= stop) || now - _startedAt > Limit) Finish();
             }
             else
             {
@@ -176,12 +194,16 @@ public sealed class MicrophoneRecorder : IDisposable
         if (_recording is null) return;
         var pcm = _recording.ToArray();
         _recording = null;
+        bool asked = _stopAt is not null;
         _stopAt = null;
         var done = _done;
         _done = null;
         _ringFill = 0; // never reuse audio from a transmission as the next pre-roll
-        if (!KeepReady) CloseDevice();
-        done?.TrySetResult(Wav(pcm));
+        if (!KeepReady || _closeWhenDone) CloseDevice();
+        _closeWhenDone = false;
+        var wav = Wav(pcm);
+        if (!asked) _finished = wav; // nobody is waiting for it yet
+        done?.TrySetResult(wav);
     }
 
     private static byte[] Wav(byte[] pcm)

@@ -87,14 +87,26 @@ public sealed class DeepSeekClient : ILlmClient
     public Task<LlmResult?> CompleteAsync(string systemPrompt, string userPrompt, int maxOutputTokens, CancellationToken cancellationToken) =>
         CompleteAsync(systemPrompt, userPrompt, maxOutputTokens, LlmJobKind.Reply, cancellationToken);
 
+    private DateTime _lastListTry = DateTime.MinValue;
+
     public async Task<LlmResult?> CompleteAsync(string systemPrompt, string userPrompt, int maxOutputTokens, LlmJobKind job, CancellationToken ct)
     {
-        if (!IsAvailable) return null;
+        var (result, noModel) = await CompleteOnceAsync(systemPrompt, userPrompt, maxOutputTokens, job, ct);
+        if (result is not null || !noModel || DateTime.UtcNow - _lastListTry < TimeSpan.FromMinutes(5)) return result;
+        // Every built-in model was refused (retired since this version): ask which ones the key has now, then try those.
+        _lastListTry = DateTime.UtcNow;
+        await RefreshModelsAsync(ct);
+        return (await CompleteOnceAsync(systemPrompt, userPrompt, maxOutputTokens, job, ct)).Result;
+    }
+
+    private async Task<(LlmResult? Result, bool NoModel)> CompleteOnceAsync(string systemPrompt, string userPrompt, int maxOutputTokens, LlmJobKind job, CancellationToken ct)
+    {
+        if (!IsAvailable) return (null, false);
         string url = $"{BaseUrl}/chat/completions"; // IsAvailable checked the key may go there (https, DeepSeek address)
         string? key = _key();
         foreach (var model in Candidates(job))
         {
-            for (int attempt = 0; attempt < 3; attempt++)
+            for (int attempt = 0; attempt < 4; attempt++)
             {
                 bool reasoner = model.Contains("reasoner", StringComparison.OrdinalIgnoreCase);
                 bool NoOption(string o) { lock (_lock) return _noOption.Contains((model, o)); }
@@ -105,7 +117,7 @@ public sealed class DeepSeekClient : ILlmClient
                 decimal estimate = ((AiModelCatalog.EstimateTokens(systemPrompt) + AiModelCatalog.EstimateTokens(userPrompt)) * priceIn
                                     + budget * priceOut) / 1_000_000m;
                 using var reservation = _usage.TryReserve(_settings, estimate);
-                if (reservation is null) { LastError = "Daily AI limit reached (requests or estimated spend)."; return null; }
+                if (reservation is null) { LastError = "Daily AI limit reached (requests or estimated spend)."; return (null, false); }
 
                 var body = new Dictionary<string, object>
                 {
@@ -117,6 +129,8 @@ public sealed class DeepSeekClient : ILlmClient
                         new { role = "user", content = userPrompt }
                     }
                 };
+                // Current models think out loud first unless told not to, which would use up a short reply's whole budget.
+                if (!reasoner && !NoOption("thinking")) body["thinking"] = new { type = "disabled" };
                 // DeepSeek recommends a livelier temperature for conversation and creative writing.
                 if (!reasoner && !NoOption("temperature")) body["temperature"] = job == LlmJobKind.Conversation ? 1.3 : 1.0;
 
@@ -134,7 +148,7 @@ public sealed class DeepSeekClient : ILlmClient
                     if (ex is TaskCanceledException) reservation.CommitEstimate(); // sent; may still be billed
                     if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
                     LastError = ex is TaskCanceledException ? "DeepSeek timed out." : "Can't reach DeepSeek (network).";
-                    return null;
+                    return (null, false);
                 }
                 using (resp)
                 {
@@ -145,7 +159,7 @@ public sealed class DeepSeekClient : ILlmClient
                         int status = (int)resp.StatusCode;
                         if (OpenAiClientService.IsModelProblem(status, err))
                         {
-                            string? option = new[] { "temperature", "max_tokens" }
+                            string? option = new[] { "thinking", "temperature", "max_tokens" }
                                 .FirstOrDefault(o => err.Contains(o, StringComparison.OrdinalIgnoreCase) && !NoOption(o));
                             if (option is not null) { lock (_lock) _noOption.Add((model, option)); continue; }
                             lock (_lock) _unusable.Add(model);
@@ -159,7 +173,7 @@ public sealed class DeepSeekClient : ILlmClient
                             429 => "DeepSeek is rate limiting (429).",
                             _ => $"DeepSeek request failed ({status})."
                         };
-                        return null;
+                        return (null, false);
                     }
                     try
                     {
@@ -178,87 +192,19 @@ public sealed class DeepSeekClient : ILlmClient
                         LastModel = model;
                         if (job == LlmJobKind.Conversation) _settings.ConversationModel = $"DeepSeek {model}";
                         LastError = null;
-                        return new LlmResult(text, new LlmUsage(input, output));
+                        return (new LlmResult(text, new LlmUsage(input, output)), false);
                     }
                     catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException or JsonException)
                     {
                         reservation.CommitEstimate();
                         LastError = "Unexpected DeepSeek response.";
-                        return null;
+                        return (null, false);
                     }
                 }
             }
         nextModel:;
         }
         LastError ??= "None of the DeepSeek models worked for this key.";
-        return null;
+        return (null, true);
     }
-}
-
-/// <summary>
-/// Picks the AI for each job, the way SimCast's booth does: replies to the player go to the main AI (OpenAI,
-/// or DeepSeek when it's the only key) on the quickest good model; the truckers' conversations among themselves go
-/// to a second AI when there is one (Automatic = DeepSeek) on the strongest writer, so both run side by side.
-/// If one provider fails, the other one answers.
-/// </summary>
-public sealed class LlmRouter : IJobLlmClient
-{
-    private readonly OpenAiClientService _openAi;
-    private readonly DeepSeekClient _deepSeek;
-    private readonly AiSettings _settings;
-    private readonly Dictionary<LlmJob, string> _last = new();
-
-    public LlmRouter(OpenAiClientService openAi, DeepSeekClient deepSeek, AiSettings settings)
-    {
-        _openAi = openAi;
-        _deepSeek = deepSeek;
-        _settings = settings;
-    }
-
-    public bool IsAvailable => _openAi.IsAvailable || _deepSeek.IsAvailable;
-    public DeepSeekClient DeepSeek => _deepSeek;
-
-    public Task<LlmResult?> CompleteAsync(string systemPrompt, string userPrompt, int maxOutputTokens, CancellationToken cancellationToken) =>
-        CompleteAsync(systemPrompt, userPrompt, maxOutputTokens, LlmJob.Reply, cancellationToken);
-
-    /// <summary>Providers in the order they're tried for a job.</summary>
-    public IReadOnlyList<string> Order(LlmJob job)
-    {
-        if (job == LlmJob.Reply) return new[] { "OpenAI", "DeepSeek" };
-        return _settings.ConversationWriter switch
-        {
-            ConversationWriter.OpenAI => new[] { "OpenAI", "DeepSeek" },
-            ConversationWriter.DeepSeek => new[] { "DeepSeek", "OpenAI" },
-            _ => _deepSeek.IsAvailable && _openAi.IsAvailable ? new[] { "DeepSeek", "OpenAI" }   // a second AI alongside
-                 : new[] { "OpenAI", "DeepSeek" }
-        };
-    }
-
-    public async Task<LlmResult?> CompleteAsync(string systemPrompt, string userPrompt, int maxOutputTokens, LlmJob job, CancellationToken cancellationToken)
-    {
-        var kind = job == LlmJob.Conversation ? LlmJobKind.Conversation : LlmJobKind.Reply;
-        foreach (var provider in Order(job))
-        {
-            LlmResult? result = provider == "DeepSeek"
-                ? (_deepSeek.IsAvailable ? await _deepSeek.CompleteAsync(systemPrompt, userPrompt, maxOutputTokens, kind, cancellationToken) : null)
-                : (_openAi.IsAvailable ? await _openAi.CompleteAsync(systemPrompt, userPrompt, maxOutputTokens, kind, cancellationToken) : null);
-            if (result is not null)
-            {
-                string model = provider == "DeepSeek" ? _deepSeek.LastModel : _openAi.LastModel(kind);
-                lock (_last) _last[job] = $"{provider} {model}".Trim();
-                if (job == LlmJob.Conversation) _settings.ConversationModel = _last[job];
-                return result;
-            }
-        }
-        return null;
-    }
-
-    public string LastUsed(LlmJob job)
-    {
-        lock (_last) return _last.TryGetValue(job, out var s) ? s : "";
-    }
-
-    /// <summary>Who will write conversations right now (before the first one), for Settings.</summary>
-    public string PlannedConversationWriter() => Order(LlmJob.Conversation).FirstOrDefault(p =>
-        p == "DeepSeek" ? _deepSeek.IsAvailable : _openAi.IsAvailable) ?? "offline lines";
 }
